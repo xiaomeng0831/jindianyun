@@ -218,6 +218,8 @@ export function parseStationHash(rawHash) {
 }
 
 const DEFAULT_TYPE_TEXT = { bike: '电动自行车', car: '电动汽车' };
+/** 严格模式下，只有像在问空位/站点/全校概况的问题才回落到全校概况。 */
+const OVERVIEW_INTENT = /空|闲|满|忙|排队|哪些站|哪里|哪儿|推荐|概况|总览|全校|多少|插口|站点|充电|桩/;
 
 /**
  * 本地实时事实问答纯函数引擎：
@@ -231,8 +233,12 @@ export function answerChatLocally(
   summarizeFn,
   detailReader,
   typeText = DEFAULT_TYPE_TEXT,
+  options = {},
 ) {
   const q = String(rawQuestion || '').trim();
+  // strict：只回答能识别出的充电/地图类问题，其余返回 null，交回调用方显示原本的错误或远端回复。
+  const strict = Boolean(options && options.strict);
+  if (strict && !q) return null;
   const ov = computeCampusOverview(stations, summarizeFn, detailReader);
 
   // 1. 地图用法与帮助类问题
@@ -256,7 +262,7 @@ export function answerChatLocally(
       return `- **${s.name}**：配 **${s.cabinets} 组**锂电柜（充电插口空闲 ${sum.idle}/${sum.total}）`;
     });
     return [
-      `北洋园校区共有 **${ov.cabinets.stations} 处**站点配备锂电换电柜（合计 **${ov.cabinets.totalGroups} 组**，当前可用电池仓 **${ov.cabinets.availableSlots}/${ov.cabinets.totalSlots || 48}**）：`,
+      `北洋园校区共有 **${ov.cabinets.stations} 处**站点配备锂电换电柜（合计 **${ov.cabinets.totalGroups} 组**，${ov.cabinets.totalSlots > 0 ? `当前可用电池仓 **${ov.cabinets.availableSlots}/${ov.cabinets.totalSlots}**` : '换电仓实时状态待接入'}）：`,
       ...lines,
       '你可以在顶部筛选栏点击 `含锂电柜` 只看换电点位。',
     ].join('\n');
@@ -265,6 +271,7 @@ export function answerChatLocally(
   // 3. 电动汽车 / 快慢充类问题
   if (/汽车|电车|快充|慢充|四轮/.test(q)) {
     const carStations = (stations || []).filter((s) => s.type === 'car');
+    const approxCars = carStations.filter((s) => s.socketsApprox);
     const lines = carStations.map((s) => {
       const detail = typeof detailReader === 'function' ? detailReader(s.id) : null;
       const sum = typeof summarizeFn === 'function'
@@ -276,6 +283,9 @@ export function answerChatLocally(
       `全校共有 **${ov.car.stations} 处**电动汽车充电站（合计 **${ov.car.sockets} 个**车位，当前空闲 **${ov.car.idle}** 个）：`,
       ...lines,
       '其中 **1895行政楼北侧**（14口：快8+慢6）与 **桃园餐厅东侧**（7口：快4+慢3）为实测配比。',
+      ...(approxCars.length
+        ? [`其余 ${approxCars.length} 处（${approxCars.map((s) => s.name).join('、')}）共 ${approxCars.reduce((n, s) => n + (Number(s.sockets) || 0), 0)} 个车位为预估数，待现场核实。`]
+        : []),
     ].join('\n');
   }
 
@@ -321,6 +331,7 @@ export function answerChatLocally(
   }
 
   // 5. 默认 / 哪些站点比较空 / 全校概况
+  if (strict && !OVERVIEW_INTENT.test(q)) return null;
   const topIdleLines = ov.topIdle.map((it, idx) => (
     `${idx + 1}. **${it.station.name}**（${typeText[it.station.type] || '充电站'}）：空闲 **${it.idle}/${it.total}** 口`
   ));

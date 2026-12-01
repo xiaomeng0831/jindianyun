@@ -346,6 +346,24 @@ testSection('6. 智能寻桩推荐与全校概览聚合 (js/recommend.js) 校验
   const ansGuide = answerChatLocally('这张地图怎么用？', stations, mockBuildings, summarizeStation, (id) => snapshot[id]);
   assert(ansGuide.includes('津电云地图使用指南'), '地图用法问答应返回操作指南');
 
+  // 严格模式（页面代答用）：识别不出的问题返回 null，不再一律回全校概况
+  const reader = (id) => snapshot[id];
+  const strictOpts = { strict: true };
+  for (const q of ['再试一次', '太长了', '你好', '帮我写首诗', '']) {
+    assert(answerChatLocally(q, stations, mockBuildings, summarizeStation, reader, undefined, strictOpts) === null, `严格模式下「${q}」应返回 null`);
+  }
+  const strictOverview = answerChatLocally('哪些站点现在比较空？', stations, mockBuildings, summarizeStation, reader, undefined, strictOpts);
+  assert(typeof strictOverview === 'string' && strictOverview.includes('Top 5'), '严格模式下空闲类问题仍返回全校概况');
+  assert(answerChatLocally('郑东图书馆附近有充电桩吗？', stations, mockBuildings, summarizeStation, reader, undefined, strictOpts).includes('步行约'), '严格模式下楼宇寻桩仍可回答');
+  // 非严格（默认）行为保持不变
+  assert(answerChatLocally('你好', stations, mockBuildings, summarizeStation, reader).includes('Top 5'), '默认模式行为不变');
+  // 锂电柜：没有换电仓实时数据时不显示编造的总仓数
+  const noCabReader = (id) => (snapshot[id] ? { ...snapshot[id], cabinets: [] } : null);
+  const ansCabNoData = answerChatLocally('哪里有锂电换电柜？', stations, mockBuildings, summarizeStation, noCabReader);
+  assert(ansCabNoData.includes('换电仓实时状态待接入') && !ansCabNoData.includes('/48'), '无换电仓数据时应写待接入，不显示 /48');
+  // 汽车：说明预估车位
+  assert(ansCar.includes('6 处') && ansCar.includes('40 个车位为预估数'), '汽车问答应说明 6 处 40 个车位为预估');
+
   // UI/UX Pro Max 无障碍进度条与 SVG 图标静态校验
   const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
   assert(appSrc.includes('role="progressbar"') && appSrc.includes('overview-kpi-bar'), '全校总览 KPI 卡片应包含无障碍进度条');

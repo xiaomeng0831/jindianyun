@@ -4429,6 +4429,8 @@ function parseStationHash(rawHash) {
 }
 
 const DEFAULT_TYPE_TEXT = { bike: '电动自行车', car: '电动汽车' };
+/** 严格模式下，只有像在问空位/站点/全校概况的问题才回落到全校概况。 */
+const OVERVIEW_INTENT = /空|闲|满|忙|排队|哪些站|哪里|哪儿|推荐|概况|总览|全校|多少|插口|站点|充电|桩/;
 
 /**
  * 本地实时事实问答纯函数引擎：
@@ -4442,8 +4444,12 @@ function answerChatLocally(
   summarizeFn,
   detailReader,
   typeText = DEFAULT_TYPE_TEXT,
+  options = {},
 ) {
   const q = String(rawQuestion || '').trim();
+  // strict：只回答能识别出的充电/地图类问题，其余返回 null，交回调用方显示原本的错误或远端回复。
+  const strict = Boolean(options && options.strict);
+  if (strict && !q) return null;
   const ov = computeCampusOverview(stations, summarizeFn, detailReader);
 
   // 1. 地图用法与帮助类问题
@@ -4467,7 +4473,7 @@ function answerChatLocally(
       return `- **${s.name}**：配 **${s.cabinets} 组**锂电柜（充电插口空闲 ${sum.idle}/${sum.total}）`;
     });
     return [
-      `北洋园校区共有 **${ov.cabinets.stations} 处**站点配备锂电换电柜（合计 **${ov.cabinets.totalGroups} 组**，当前可用电池仓 **${ov.cabinets.availableSlots}/${ov.cabinets.totalSlots || 48}**）：`,
+      `北洋园校区共有 **${ov.cabinets.stations} 处**站点配备锂电换电柜（合计 **${ov.cabinets.totalGroups} 组**，${ov.cabinets.totalSlots > 0 ? `当前可用电池仓 **${ov.cabinets.availableSlots}/${ov.cabinets.totalSlots}**` : '换电仓实时状态待接入'}）：`,
       ...lines,
       '你可以在顶部筛选栏点击 `含锂电柜` 只看换电点位。',
     ].join('\n');
@@ -4476,6 +4482,7 @@ function answerChatLocally(
   // 3. 电动汽车 / 快慢充类问题
   if (/汽车|电车|快充|慢充|四轮/.test(q)) {
     const carStations = (stations || []).filter((s) => s.type === 'car');
+    const approxCars = carStations.filter((s) => s.socketsApprox);
     const lines = carStations.map((s) => {
       const detail = typeof detailReader === 'function' ? detailReader(s.id) : null;
       const sum = typeof summarizeFn === 'function'
@@ -4487,6 +4494,9 @@ function answerChatLocally(
       `全校共有 **${ov.car.stations} 处**电动汽车充电站（合计 **${ov.car.sockets} 个**车位，当前空闲 **${ov.car.idle}** 个）：`,
       ...lines,
       '其中 **1895行政楼北侧**（14口：快8+慢6）与 **桃园餐厅东侧**（7口：快4+慢3）为实测配比。',
+      ...(approxCars.length
+        ? [`其余 ${approxCars.length} 处（${approxCars.map((s) => s.name).join('、')}）共 ${approxCars.reduce((n, s) => n + (Number(s.sockets) || 0), 0)} 个车位为预估数，待现场核实。`]
+        : []),
     ].join('\n');
   }
 
@@ -4532,6 +4542,7 @@ function answerChatLocally(
   }
 
   // 5. 默认 / 哪些站点比较空 / 全校概况
+  if (strict && !OVERVIEW_INTENT.test(q)) return null;
   const topIdleLines = ov.topIdle.map((it, idx) => (
     `${idx + 1}. **${it.station.name}**（${typeText[it.station.type] || '充电站'}）：空闲 **${it.idle}/${it.total}** 口`
   ));
@@ -4575,6 +4586,7 @@ const MAX_REPLY_LENGTH = 4000;
 
 const COPY = {
   unreachable: '助手服务暂时连不上，请稍后再试。地图仍可正常使用。',
+  localFallback: '（在线助手暂时连不上，以下由地图当前数据直接生成）',
   timeout: '助手响应超时，请稍后再试。',
   limited: '提问太频繁了，请稍等一会儿再试。',
   failed: '助手暂时没能回答，请稍后再试。',
@@ -4585,7 +4597,8 @@ const COPY = {
 
 /**
  * @param {HTMLElement | null} root
- * @param {{ getContext?: () => string }} [options]
+ * @param {{ getContext?: () => string, localReply?: (question: string, transcript: Array<{role: string, content: string}>) => string | null }} [options]
+ *   localReply 只在连不上服务时调用；返回 null 表示本地无法回答，照常显示错误。
  */
 function mountChatWidget(root, options = {}) {
   if (!root || root.dataset.mounted === 'true') return;
@@ -4724,21 +4737,28 @@ function mountChatWidget(root, options = {}) {
       let reply = await postChat(transcript, context, controller.signal);
       if (gen !== generation) return;
       if (localReply && /没有提供充电站的实时状态信息|无法判断哪些站点/.test(reply)) {
-        const local = localReply(lastQuestion, transcript);
-        if (local) reply = local;
+        try {
+          const local = localReply(lastQuestion, transcript);
+          if (typeof local === 'string' && local.trim()) reply = local.trim();
+        } catch (localErr) {
+          console.error('[津电云] 本地问答回退失败', localErr);
+        }
       }
       messages.push({ role: 'assistant', content: reply });
       persist();
       setStatus(reply);
     } catch (error) {
       if (gen !== generation) return;
-      if (localReply && !controller.signal.aborted) {
+      // 只有连不上服务（含 file:// / localhost 被 CORS 拦下）时才用本地数据代答。
+      // 服务端明确返回的错误（429 限流、400 过长、5xx）照常显示，不拿全校概况盖掉。
+      if (localReply && !controller.signal.aborted && error?.unreachable) {
         try {
           const fallback = localReply(lastQuestion, transcript);
           if (typeof fallback === 'string' && fallback.trim()) {
-            messages.push({ role: 'assistant', content: fallback.trim() });
+            const content = `${COPY.localFallback}\n${fallback.trim()}`;
+            messages.push({ role: 'assistant', content });
             persist();
-            setStatus(fallback.trim());
+            setStatus(content);
             return;
           }
         } catch (localErr) {
@@ -4895,6 +4915,7 @@ async function postChat(transcript, context, signal) {
     if (error?.name === 'AbortError') throw error;
     const failure = new Error(COPY.unreachable);
     failure.name = 'ChatError';
+    failure.unreachable = true;
     throw failure;
   }
 
@@ -5080,7 +5101,7 @@ async function boot() {
   try {
     mountChatWidget(document.getElementById('chat-widget'), {
       getContext: buildChatContext,
-      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT),
+      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT, { strict: true }),
     });
   } catch (error) {
     console.error('[津电云] 助手初始化失败', error);

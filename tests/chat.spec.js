@@ -263,3 +263,32 @@ test('窄屏打开站点抽屉后仍能点到助手', async ({ page }) => {
   expect(panel.x + panel.width).toBeLessThanOrEqual(391);
   expect(panel.y).toBeGreaterThanOrEqual(-1);
 });
+
+test('连不上服务时，充电类问题由页面本地数据代答并标明来源；无关问题仍显示原错误', async ({ page }) => {
+  await page.route(CHAT_URL, (route) => route.abort());
+
+  await ready(page);
+  await page.locator('#chat-launcher').click();
+  await page.locator('#chat-input').fill('哪些站点现在比较空？');
+  await page.locator('#chat-send').click();
+  const reply = page.locator('.chat-bubble.is-assistant').last();
+  await expect(reply).toContainText('在线助手暂时连不上，以下由地图当前数据直接生成');
+  await expect(reply).toContainText('Top 5');
+  await expect(page.locator('.chat-bubble.is-error')).toHaveCount(0);
+
+  await page.locator('#chat-input').fill('帮我写首诗');
+  await page.locator('#chat-send').click();
+  await expect(page.locator('.chat-bubble.is-error').last()).toContainText('助手服务暂时连不上，请稍后再试。地图仍可正常使用。');
+  await expect(page.locator('.chat-bubble.is-assistant')).toHaveCount(1);
+});
+
+test('服务端限流（429）时显示限流提示，不用本地概况盖掉', async ({ page }) => {
+  await page.route(CHAT_URL, (route) => fulfillChat(route, 429, { error: 'slow down' }));
+
+  await ready(page);
+  await page.locator('#chat-launcher').click();
+  await page.locator('#chat-input').fill('哪些站点现在比较空？');
+  await page.locator('#chat-send').click();
+  await expect(page.locator('.chat-bubble.is-error')).toContainText('提问太频繁了，请稍等一会儿再试。');
+  await expect(page.locator('.chat-bubble.is-assistant')).toHaveCount(0);
+});
