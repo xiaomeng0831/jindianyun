@@ -2,7 +2,7 @@
  * 津电云 · 悬浮问答助手
  * ------------------------------------------------------------------
  * 零构建、无密钥。把最近若干轮对话和可选的站点摘要 POST 到
- * CHAT_API_URL，回复只按纯文本（加粗 / 行内代码 / 换行）渲染。
+ * CHAT_API_URL，回复按纯文本渲染（换行、加粗、行内代码、围栏代码块）。
  * 对话记录只放在 sessionStorage，关闭标签页即消失。
  */
 
@@ -14,12 +14,14 @@ const STORAGE_KEY = 'jindianyun:chat';
 const MAX_TURNS = 12;
 const MAX_REQUEST_MESSAGES = MAX_TURNS * 2;
 const MAX_STORED_MESSAGES = 40;
-const REQUEST_TIMEOUT_MS = 20000;
+/** 服务端等待上游最多 30 秒。这里多留 5 秒，让已经生成完的回复或服务端的超时说明能够抵达。 */
+export const REQUEST_TIMEOUT_MS = 35000;
 const MAX_INPUT_LENGTH = 800;
 const MAX_REPLY_LENGTH = 4000;
 
 const COPY = {
   unreachable: '助手服务暂时连不上，请稍后再试。地图仍可正常使用。',
+  localFallback: '（在线助手暂时连不上，以下由地图当前数据直接生成）',
   timeout: '助手响应超时，请稍后再试。',
   limited: '提问太频繁了，请稍等一会儿再试。',
   failed: '助手暂时没能回答，请稍后再试。',
@@ -30,7 +32,8 @@ const COPY = {
 
 /**
  * @param {HTMLElement | null} root
- * @param {{ getContext?: () => string }} [options]
+ * @param {{ getContext?: () => string, localReply?: (question: string, transcript: Array<{role: string, content: string}>) => string | null }} [options]
+ *   localReply 只在连不上服务时调用；返回 null 表示本地无法回答，照常显示错误。
  */
 export function mountChatWidget(root, options = {}) {
   if (!root || root.dataset.mounted === 'true') return;
@@ -85,13 +88,22 @@ export function mountChatWidget(root, options = {}) {
     } catch { /* 隐私模式或配额满时只保留当前页内存 */ }
   }
 
-  function render() {
+  function render(scroll) {
     const bubbles = log.querySelectorAll('.chat-bubble');
     bubbles.forEach((node) => node.remove());
     empty.hidden = messages.length > 0;
     for (const message of messages) log.append(renderBubble(message));
     if (pending) log.append(pendingNode);
-    log.scrollTop = log.scrollHeight;
+    if (scroll === 'reply-start') {
+      const replies = log.querySelectorAll('.chat-bubble.is-assistant');
+      const last = replies[replies.length - 1];
+      if (last) {
+        const delta = last.getBoundingClientRect().top - log.getBoundingClientRect().top;
+        log.scrollTop += delta;
+      }
+    } else {
+      log.scrollTop = log.scrollHeight;
+    }
     sendButton.disabled = pending || !input.value.trim();
     panel.setAttribute('aria-busy', pending ? 'true' : 'false');
   }
@@ -102,16 +114,18 @@ export function mountChatWidget(root, options = {}) {
     launcher.setAttribute('aria-expanded', 'true');
     launcher.setAttribute('aria-label', '关闭津电云助手');
     root.classList.add('is-open');
+    window.dispatchEvent(new CustomEvent('jdy-chat-toggle', { detail: { open: true } }));
     render();
     window.requestAnimationFrame(() => input.focus());
   }
 
-  function closePanel() {
+  function closePanel(options = {}) {
     panel.hidden = true;
     panel.setAttribute('aria-hidden', 'true');
     launcher.setAttribute('aria-expanded', 'false');
     launcher.setAttribute('aria-label', '打开津电云助手');
     root.classList.remove('is-open');
+    if (options.restoreFocus === false) return;
     if (getComputedStyle(launcher).visibility === 'hidden') {
       document.getElementById('map')?.focus({ preventScroll: true });
     } else {
@@ -144,7 +158,7 @@ export function mountChatWidget(root, options = {}) {
     resizeInput();
     pending = true;
     persist();
-    render();
+    render('bottom');
     setStatus(COPY.thinking);
     void requestReply();
   }
@@ -169,21 +183,37 @@ export function mountChatWidget(root, options = {}) {
       let reply = await postChat(transcript, context, controller.signal);
       if (gen !== generation) return;
       if (localReply && /没有提供充电站的实时状态信息|无法判断哪些站点/.test(reply)) {
-        const local = localReply(lastQuestion, transcript);
-        if (local) reply = local;
+        try {
+          const local = localReply(lastQuestion, transcript);
+          if (typeof local === 'string' && local.trim()) reply = local.trim();
+        } catch (localErr) {
+          console.error('[津电云] 本地问答回退失败', localErr);
+        }
       }
       messages.push({ role: 'assistant', content: reply });
       persist();
       setStatus(reply);
+      if (gen === generation) {
+        pending = false;
+        render('reply-start');
+      }
+      return;
     } catch (error) {
       if (gen !== generation) return;
-      if (localReply && !controller.signal.aborted) {
+      // 只有连不上服务（含 file:// / localhost 被 CORS 拦下）时才用本地数据代答。
+      // 服务端明确返回的错误（429 限流、400 过长、5xx）照常显示，不拿全校概况盖掉。
+      if (localReply && !controller.signal.aborted && error?.unreachable) {
         try {
           const fallback = localReply(lastQuestion, transcript);
           if (typeof fallback === 'string' && fallback.trim()) {
-            messages.push({ role: 'assistant', content: fallback.trim() });
+            const content = `${COPY.localFallback}\n${fallback.trim()}`;
+            messages.push({ role: 'assistant', content });
             persist();
-            setStatus(fallback.trim());
+            setStatus(content);
+            if (gen === generation) {
+              pending = false;
+              render('reply-start');
+            }
             return;
           }
         } catch (localErr) {
@@ -196,9 +226,9 @@ export function mountChatWidget(root, options = {}) {
     } finally {
       window.clearTimeout(timer);
       if (activeController === controller) activeController = null;
-      if (gen === generation) {
+      if (gen === generation && pending) {
         pending = false;
-        render();
+        render('bottom');
       }
     }
   }
@@ -209,6 +239,10 @@ export function mountChatWidget(root, options = {}) {
       .slice(-MAX_REQUEST_MESSAGES)
       .map((message) => ({ role: message.role, content: message.content }));
   }
+
+  window.addEventListener('jdy-chat-toggle', (event) => {
+    if (!event.detail?.open && !panel.hidden) closePanel({ restoreFocus: false });
+  });
 
   launcher.setAttribute('aria-label', '打开津电云助手');
   launcher.addEventListener('click', togglePanel);
@@ -282,10 +316,27 @@ function renderBubble(message) {
   return bubble;
 }
 
-/** 先按换行拆开，再识别 **加粗** 与 `代码`。全程只用文本节点，不插入原始 HTML。 */
+/** 围栏代码块、加粗和行内代码都只用文本节点，不插入原始 HTML。 */
 function appendFormatted(parent, text) {
-  const source = String(text);
-  const lines = source.split('\n');
+  const source = String(text).replace(/\r\n/g, '\n');
+  const fence = /```([^\n`]*)\n?([\s\S]*?)```/g;
+  let last = 0;
+  let match = fence.exec(source);
+  while (match) {
+    appendInline(parent, source.slice(last, match.index));
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.textContent = match[2].replace(/\n$/, '');
+    pre.append(code);
+    parent.append(pre);
+    last = match.index + match[0].length;
+    match = fence.exec(source);
+  }
+  appendInline(parent, source.slice(last));
+}
+
+function appendInline(parent, text) {
+  const lines = String(text).split('\n');
   lines.forEach((line, index) => {
     if (index > 0) parent.append(document.createTextNode('\n'));
     const pattern = /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
@@ -340,6 +391,7 @@ async function postChat(transcript, context, signal) {
     if (error?.name === 'AbortError') throw error;
     const failure = new Error(COPY.unreachable);
     failure.name = 'ChatError';
+    failure.unreachable = true;
     throw failure;
   }
 
