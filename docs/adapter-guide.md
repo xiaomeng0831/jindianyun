@@ -215,7 +215,7 @@ function createAdapter(stations) {
 
 ### 3.3 验证
 
-1. 用静态服务器打开站点（`python3 -m http.server 8000`）；
+1. 用静态服务器打开站点（`python3 -m http.server 8080`）；
 2. 在地图上点击站点，确认插口网格与数量正确；
 3. 观察地图图钉颜色是否随占用率变化；
 4. 在浏览器 DevTools 的 Network 面板确认轮询频率符合预期；
