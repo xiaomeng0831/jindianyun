@@ -90,8 +90,8 @@
 
 ## 4. 当前进度与交付状态
 
-- **Git 状态**：工作区干净，最新代码已提交并推送至 `origin/main`（commit `4f64a3e`）。
-- **自动化测试**：`node scripts/verify_all.mjs` **6/6 大项全部通过**（涵盖底图几何、26 站点完整性、24h 模拟算法、格式化工具、HTML 安全转义、Haversine 寻桩推荐、上北下南投影方向校验、五大本地问答意图断言及无障碍进度条静态校验）。
+- **Git 状态**：`origin/main` 当前最新提交为 `84bcc1c`（2026-11-28 00:59 Asia/Shanghai，本文件入库）。其后是否还有未推送的本地分支，以当时 `git status` / `git log` 为准，不要假定工作区一直干净。
+- **自动化测试**：`node scripts/verify_all.mjs` 在 `84bcc1c` 上覆盖 6 大项（底图几何、26 站点完整性、24h 模拟算法、格式化工具、HTML 安全转义、Haversine 寻桩推荐、上北下南投影方向校验、五大本地问答意图断言及无障碍进度条静态校验）。改代码后应再跑一遍，不要沿用历史“已通过”结论。
 
 ---
 
@@ -104,8 +104,8 @@
    - **原因**：Web Mercator 公式 $\ln(\tan(\pi/4 + \varphi/2))$ 随纬度 $\varphi$ 增大而增大（向北为正），但 Canvas 2D 屏幕坐标系的 Y 轴向下为正。如果直接把墨卡托 Y 当作屏幕 Y 方向，会导致北门画在下面、南门画在上面。
    - **防范**：`js/basemap.js` 的 `projectLonLat` 已对 `y` 取反（`y: -Math.log(...)`），`unprojectPoint` 已对应使用 `Math.exp(-y)`，且 `scripts/verify_all.mjs` 第 6 节加入了 `assert(north.y < south.y)` 断言，切勿删改该负号。
 3. **【坑 3】问答小助手在本地或非 GitHub Pages 域名下报错“助手服务暂时连不上”**
-   - **原因**：线上后端 `https://23-100-88-70.sslip.io/api/chat` 的 CORS 白名单仅允许 `https://xiaomeng0831.github.io`，在 `file://` 或 `localhost` 下会被浏览器拦截；且远端 `server/app.py` 忽略了客户端上报的 `context` 字段，无法回答实时模拟插口数。
-   - **防范**：`js/chat.js` 已支持 `localReply` 回调并绑定至 `js/recommend.js` 的 `answerChatLocally`。当问题命中校园充电事实查询或远端请求失败时，直接由本地实时数据秒级生成回答，切勿移除 `localReply` 注入。
+   - **原因**：线上后端 `https://23-100-88-70.sslip.io/api/chat` 的 CORS 白名单仅允许 `https://xiaomeng0831.github.io`，在 `file://` 或 `localhost` 下会被浏览器拦截。仓库里的 `server/app.py` **会**把客户端上报的 `context` 放进系统消息（上限 2000 字）；这与线上进程是否完全一致，待部署侧确认。即便 `context` 被发送，远端模型也不如页面本地数据那样能稳定转述当前模拟插口数。
+   - **防范**：`js/chat.js` 已支持 `localReply` 回调并绑定至 `js/recommend.js` 的 `answerChatLocally`。本地或 CORS 失败时，可由页面实时数据回答站点概况类问题。切勿移除 `localReply` 注入。
 4. **【坑 4】北洋维基站点数量矛盾 & OSM Relation 漏建筑**
    - **原因**：北洋维基正文写“19 处点位、220 个插口”，但其下方明细表逐项相加实际为 **18 处点位、229 个插口、8 组锂电柜**（且无修园 11 斋、无图书馆汽车站）；OSM 中郑东图书馆与平园 21–24 斋是 `multipolygon relation` 而非普通 `way`。
    - **防范**：严格以 `data/stations.json` 当前的 **18 自行车站（229 口 / 8 柜）+ 8 汽车站（61 位）= 26 站** 为准（`verify_all.mjs` 有严格断言），不要改回 220 口。
