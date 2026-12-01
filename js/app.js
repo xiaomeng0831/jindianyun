@@ -131,7 +131,7 @@ async function boot() {
   try {
     mountChatWidget(document.getElementById('chat-widget'), {
       getContext: buildChatContext,
-      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT),
+      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT, { strict: true }),
     });
   } catch (error) {
     console.error('[津电云] 助手初始化失败', error);

@@ -20,6 +20,7 @@ const MAX_REPLY_LENGTH = 4000;
 
 const COPY = {
   unreachable: '助手服务暂时连不上，请稍后再试。地图仍可正常使用。',
+  localFallback: '（在线助手暂时连不上，以下由地图当前数据直接生成）',
   timeout: '助手响应超时，请稍后再试。',
   limited: '提问太频繁了，请稍等一会儿再试。',
   failed: '助手暂时没能回答，请稍后再试。',
@@ -30,7 +31,8 @@ const COPY = {
 
 /**
  * @param {HTMLElement | null} root
- * @param {{ getContext?: () => string }} [options]
+ * @param {{ getContext?: () => string, localReply?: (question: string, transcript: Array<{role: string, content: string}>) => string | null }} [options]
+ *   localReply 只在连不上服务时调用；返回 null 表示本地无法回答，照常显示错误。
  */
 export function mountChatWidget(root, options = {}) {
   if (!root || root.dataset.mounted === 'true') return;
@@ -169,21 +171,28 @@ export function mountChatWidget(root, options = {}) {
       let reply = await postChat(transcript, context, controller.signal);
       if (gen !== generation) return;
       if (localReply && /没有提供充电站的实时状态信息|无法判断哪些站点/.test(reply)) {
-        const local = localReply(lastQuestion, transcript);
-        if (local) reply = local;
+        try {
+          const local = localReply(lastQuestion, transcript);
+          if (typeof local === 'string' && local.trim()) reply = local.trim();
+        } catch (localErr) {
+          console.error('[津电云] 本地问答回退失败', localErr);
+        }
       }
       messages.push({ role: 'assistant', content: reply });
       persist();
       setStatus(reply);
     } catch (error) {
       if (gen !== generation) return;
-      if (localReply && !controller.signal.aborted) {
+      // 只有连不上服务（含 file:// / localhost 被 CORS 拦下）时才用本地数据代答。
+      // 服务端明确返回的错误（429 限流、400 过长、5xx）照常显示，不拿全校概况盖掉。
+      if (localReply && !controller.signal.aborted && error?.unreachable) {
         try {
           const fallback = localReply(lastQuestion, transcript);
           if (typeof fallback === 'string' && fallback.trim()) {
-            messages.push({ role: 'assistant', content: fallback.trim() });
+            const content = `${COPY.localFallback}\n${fallback.trim()}`;
+            messages.push({ role: 'assistant', content });
             persist();
-            setStatus(fallback.trim());
+            setStatus(content);
             return;
           }
         } catch (localErr) {
@@ -340,6 +349,7 @@ async function postChat(transcript, context, signal) {
     if (error?.name === 'AbortError') throw error;
     const failure = new Error(COPY.unreachable);
     failure.name = 'ChatError';
+    failure.unreachable = true;
     throw failure;
   }
 
