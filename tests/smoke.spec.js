@@ -18,6 +18,17 @@ test('页面加载后搜索「格园」并打开站点面板', async ({ page }) 
   expect(Math.max(...chipTops) - Math.min(...chipTops)).toBeLessThan(2);
 });
 
+test('底图标注三问园，可搜索并定位', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveClass(/app-ready/, { timeout: 15_000 });
+
+  await page.locator('#search-input').fill('三问园');
+  const item = page.locator('.search-item-building').filter({ hasText: '三问园' }).first();
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(page.locator('#search-results')).toBeHidden();
+});
+
 test('底图失败不阻断站点搜索', async ({ page }) => {
   await page.route('**/data/basemap.json', (route) => route.abort());
   await page.goto('/');
