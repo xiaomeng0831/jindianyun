@@ -98,6 +98,8 @@ export const LIGHT_THEME = {
   boundary: '#5f8452',
   label: '#36402f',
   labelHalo: 'rgba(250,252,247,0.92)',
+  placeLabel: '#2e5a3c',
+  waterLabel: '#3b7896',
   roadLabel: '#5f6a59',
   pinFree: '#1f9d63',
   pinMid: '#e09a1a',
@@ -135,6 +137,8 @@ export const DARK_THEME = {
   boundary: '#5c8a6a',
   label: '#c6d5c9',
   labelHalo: 'rgba(12,17,14,0.82)',
+  placeLabel: '#a8d4b4',
+  waterLabel: '#86bdd6',
   roadLabel: '#93a497',
   pinFree: '#2fbf7f',
   pinMid: '#f0b23a',
@@ -172,6 +176,8 @@ const THEME_VARS = {
   boundary: '--map-boundary',
   label: '--map-label',
   labelHalo: '--map-label-halo',
+  placeLabel: '--map-place-label',
+  waterLabel: '--map-water-label',
   roadLabel: '--map-road-label',
   pinFree: '--map-pin-free',
   pinMid: '--map-pin-mid',
@@ -306,6 +312,12 @@ const CASED_ROADS = new Set(['tertiary', 'unclassified', 'residential', 'living_
 
 const AREA_STYLE = { grass: 'grass', forest: 'forest', park: 'park' };
 
+const PLACE_ORDER = ['district', 'water', 'gate', 'square', 'park', 'sport', 'area', 'poi', 'bridge'];
+const PLACE_PRIORITY = (kind) => {
+  const i = PLACE_ORDER.indexOf(kind);
+  return i === -1 ? PLACE_ORDER.length : i;
+};
+
 const LABEL_FONT_STACK = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif';
 
 /* ------------------------------------------------------------------ */
@@ -339,6 +351,17 @@ export class BasemapRenderer {
         area: m.area,
         centroid: m.centroid,
       }, geom));
+    }
+    {
+      const a = projectLonLat(this.bbox[0], this.bbox[1]);
+      const b = projectLonLat(this.bbox[2], this.bbox[3]);
+      this._campusWidth = Math.abs(b.x - a.x);
+    }
+    this.places = [];
+    for (const p of this.basemap.places || []) {
+      if (!p || !p.name || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
+      const xy = projectLonLat(p.lon, p.lat);
+      this.places.push({ name: p.name, kind: p.kind || 'district', x: xy.x, y: xy.y });
     }
     this._buildLabelAnchors();
     this._buildRoadLabelCandidates();
@@ -523,10 +546,57 @@ export class BasemapRenderer {
 
     /* 注记 */
     const labelBoxes = [];
+    this._drawPlaceLabels(ctx, view, width, height, theme, zoom, labelBoxes);
     this._drawBuildingLabels(ctx, view, width, height, theme, zoom, labelBoxes);
     this._drawRoadLabels(ctx, view, width, height, theme, zoom, labelBoxes);
 
     ctx.restore();
+  }
+
+  /*
+   * 地名注记（园区 / 湖 / 广场 / 公园 / 校门）：优先于建筑名绘制。
+   * 园区名（如三问园、格园）在全校视图即显示；其余地名放大后显示。
+   */
+  _drawPlaceLabels(ctx, view, width, height, theme, zoom, boxes) {
+    if (!this.places || !this.places.length) return;
+    const scale = view.scale;
+    const ox = width / 2;
+    const oy = height / 2;
+    const campusPx = (this._campusWidth || 0) * scale;
+    const ordered = this.places.slice().sort((a, b) => PLACE_PRIORITY(a.kind) - PLACE_PRIORITY(b.kind));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const p of ordered) {
+      const district = p.kind === 'district';
+      const minZoom = district ? -0.6 : p.kind === 'water' || p.kind === 'gate' ? 0.6 : 1.0;
+      if (zoom < minZoom) continue;
+      // 窄屏全览时校园太小，园区名会压住图钉：校园屏幕宽度 ≥ 640px 才显示。
+      if (district && campusPx < 640) continue;
+      const sx = (p.x - view.cx) * scale + ox;
+      const sy = (p.y - view.cy) * scale + oy;
+      if (sx < -80 || sy < -30 || sx > width + 80 || sy > height + 30) continue;
+      const fontSize = district ? (zoom > 1.6 ? 15 : zoom > 0.6 ? 14 : 12.5) : (zoom > 2.2 ? 12.5 : 11.5);
+      ctx.font = `${district ? 700 : 600} ${fontSize}px ${LABEL_FONT_STACK}`;
+      const text = p.name;
+      const textW = ctx.measureText(text).width + (district ? text.length * 1.5 : 0);
+      const boxH = fontSize + 4;
+      const box = [sx - textW / 2 - 4, sy - boxH / 2, sx + textW / 2 + 4, sy + boxH / 2];
+      if (box[0] < 2 || box[2] > width - 2 || box[1] < 2 || box[3] > height - 2) continue;
+      let collide = false;
+      for (const b of boxes) {
+        if (rectsOverlap(box, b)) { collide = true; break; }
+      }
+      if (collide) continue;
+      boxes.push(box);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = district ? '1.5px' : '0px';
+      ctx.strokeStyle = theme.labelHalo;
+      ctx.lineWidth = district ? 4 : 3;
+      ctx.strokeText(text, sx, sy);
+      ctx.fillStyle = p.kind === 'water' ? (theme.waterLabel || theme.label) : (theme.placeLabel || theme.label);
+      ctx.fillText(text, sx, sy);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    }
   }
 
   /* 建筑名注记：按面积从大到小排布，互相避让。 */

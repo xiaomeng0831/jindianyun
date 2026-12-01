@@ -937,7 +937,7 @@ function renderResults(query, options = {}) {
 
 /**
  * 从底图建筑多边形建立可搜索索引：同名多边形的两翼合并成一个条目，
- * 位置取所有顶点的平均（近似中心）。
+ * 位置取所有顶点的平均（近似中心）；再追加 basemap.places 中的地名。
  */
 function buildBuildingIndex(basemap) {
   const groups = new Map();
@@ -948,7 +948,16 @@ function buildBuildingIndex(basemap) {
     if (!g) { g = { name, lon: 0, lat: 0, n: 0 }; groups.set(name, g); }
     for (const [lon, lat] of b.poly) { g.lon += lon; g.lat += lat; g.n += 1; }
   }
-  return [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n }));
+  const list = [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n }));
+  // 地名（园区、湖、广场、校门等）也可搜索，例如「三问园」「青年湖」。
+  const seen = new Set(list.map((b) => b.name));
+  for (const p of basemap?.places || []) {
+    const name = (p?.name || '').trim();
+    if (!name || seen.has(name) || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
+    seen.add(name);
+    list.push({ name, lon: p.lon, lat: p.lat });
+  }
+  return list;
 }
 
 /** 按名称子串匹配楼宇，前缀命中优先，最多返回 limit 条。 */
