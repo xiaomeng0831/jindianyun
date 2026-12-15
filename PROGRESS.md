@@ -1,10 +1,10 @@
 # 进度：津电云
 
-> **2026-12-01 现状备忘（盒子盘点，未推送）**
+> **2026-12-01 现状备忘**
 >
 > - 主线是 GitHub [`xiaomeng0831/jindianyun`](https://github.com/xiaomeng0831/jindianyun) 的 `origin/main`（`84bcc1c`，2026-11-28 00:59 Asia/Shanghai）。
-> - 当日探测：GitHub Pages <https://xiaomeng0831.github.io/jindianyun/> 返回 200；问答 `https://23-100-88-70.sslip.io/healthz` 返回 `{"ok":true}`。线上进程是否与仓库 `server/app.py` 完全一致，待部署侧确认。
-> - PR [#4](https://github.com/xiaomeng0831/jindianyun/pull/4)（按访客 IP 限流与提示词防护）和叠在其上的 PR [#5](https://github.com/xiaomeng0831/jindianyun/pull/5)（服务端事实表、前端 35 秒超时、窄屏阅读）仍打开，**尚未合入 main**。main 已另有本地事实问答引擎 `answerChatLocally`，不能把 PR #5 当成同一功能还没做。
+> - 仓库里能核实的：`server/app.py` 只提供 `GET /healthz`（只说明进程在听，不校验上游密钥）和 `POST /api/chat` 两个路由，自检方法见 `server/README.md`。线上进程是否与仓库 `server/app.py` 完全一致，仓库内没有证据，待部署侧确认。
+> - 哪些改动已合入、哪些还在评审，以 GitHub 上 main 的提交记录和 PR 列表为准，这里不记会过时的 PR 状态。main 已有本地事实问答引擎 `answerChatLocally`。
 > - 下面正文是按时间写下的工作记录。早期条目里的站点数量、`file://` 不可用、用 8765 预览静态页等，已被后续提交取代；以 README、`CLAUDE.md` 和本备忘为准。
 
 ## 目标
