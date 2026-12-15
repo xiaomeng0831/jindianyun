@@ -109,6 +109,19 @@ testSection('1. 离线底图数据 (data/basemap.json) 校验', () => {
 
   assert(Array.isArray(d.roads) && d.roads.length >= 200, `道路数量少于 200（当前: ${d.roads?.length}）`);
   assert(Array.isArray(d.areas) && d.areas.length >= 50, `水体与绿地数量过少`);
+  // 地名注记：园区名必须齐全，且每条都有来源（OSM 未收录的三问园来自 data/map_supplement.json）
+  assert(Array.isArray(d.places) && d.places.length >= 10, `地名注记数量过少（当前: ${d.places?.length}）`);
+  for (const p of d.places) {
+    assert(p.name && Number.isFinite(p.lon) && Number.isFinite(p.lat), `地名注记缺名称或坐标: ${JSON.stringify(p)}`);
+    assert(typeof p.source === 'string' && p.source.length > 0, `地名「${p.name}」缺少 source`);
+  }
+  for (const must of ['三问园', '格园', '知园', '诚园', '正园', '修园', '齐园', '治园', '平园']) {
+    assert(d.places.some((p) => p.name === must && p.kind === 'district'), `缺少园区注记: ${must}`);
+  }
+  const swy = d.places.find((p) => p.name === '三问园');
+  assert(swy.lon > 117.301 && swy.lon < 117.3055 && swy.lat > 38.998 && swy.lat < 39.0005, '三问园位置应在平园西侧');
+  assert(d.buildings.filter((b) => b.name === '三问园宿舍').length === 4, '三问园宿舍应为 4 栋');
+  console.log(`    - 地名注记: ${d.places.length} 处（OSM 数据时间 ${d.meta?.osmBase || '未知'}）`);
   console.log(`    - 建筑: ${d.buildings.length} 栋（其中 ${named.length} 栋已命名）`);
   console.log(`    - 道路: ${d.roads.length} 条，水系/绿地: ${d.areas.length} 处`);
 });

@@ -112,6 +112,13 @@
       - **收敛 `StationAdapter` Seam（Candidate 2 · `ports & adapters`）**：移除 `js/app.js` 末尾冗余的 60 行 `createFallbackAdapter` 与多签名试探代码，统一复用零外部依赖的确定性 `createMockAdapter(stations)`，使 `js/app.js` 净减 129 行；
       - 生成可视化架构评审报告 `design-system/jindianyun/architecture-review.html`（含 Mermaid 模块依赖图、前后调用图坍缩对比、模块深度横截面图与代码体积分布条）。
 
+- **2026-12-01 底图更新到最新 OSM + 补三问园**（分支 `feat/map-update-2026-12-01`，待终审）
+  - 新增 `scripts/fetch_osm.mjs`（查询落盘、多镜像退避重试），重抓 OSM：数据时间 2026-12-01T04:58:16Z
+  - 三问园（2025 新建，27–30 斋）OSM 至今仍是农田 → 新增 `data/map_supplement.json`：三问园地名 + 4 栋宿舍近似轮廓（北洋维基 + 卫星影像，`approx`，楼号待确认），自动剔除压在新楼上的旧农田小路
+  - `basemap.json` 新增 `places` 地名层（园区名、湖、广场、公园、校门等 24 处，每条带 `source`）与 `meta.osmBase`；`js/basemap.js` 新增地名注记，园区名全校视图即可见；地名可搜索（如「三问园」「青年湖」）
+  - 建筑 112→117（命名 95→99），道路 276→310；站点数据与投影未动，站点图钉位置与旧版逐像素一致
+  - 详见 `docs/basemap-sources.md`
+
 ## 剩余待办
 - [x] 离线矢量底图数据（OSM → basemap.json）
 - [x] 18+8 个点位坐标（按命名建筑 + 北洋维基校正）
