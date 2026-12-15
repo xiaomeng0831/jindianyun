@@ -1406,6 +1406,29 @@ export class MapView {
 /* ------------------------------------------------------------------ */
 
 /* 图钉路径：锚点在 (0,0)，针尖朝下，头部圆心在 (0, -1.6r)。 */
+/**
+ * 圆角矩形路径（自带 beginPath）。优先用原生 ctx.roundRect，旧浏览器退回二次曲线。
+ * 导引线的起点胶囊、距离胶囊都依赖它；此前 main 上缺这个函数，每帧抛 ReferenceError。
+ */
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, rr);
+    return;
+  }
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
 function tracePin(ctx, r) {
   const headY = -r * 1.6;
   ctx.beginPath();
