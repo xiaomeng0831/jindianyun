@@ -1548,6 +1548,7 @@ class BasemapRenderer {
       const m = ringMetrics(geom);
       this.buildings.push(Object.assign({
         name: b.name || '',
+        approx: Boolean(b.approx),
         area: m.area,
         centroid: m.centroid,
       }, geom));
@@ -1561,7 +1562,7 @@ class BasemapRenderer {
     for (const p of this.basemap.places || []) {
       if (!p || !p.name || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
       const xy = projectLonLat(p.lon, p.lat);
-      this.places.push({ name: p.name, kind: p.kind || 'district', x: xy.x, y: xy.y });
+      this.places.push({ name: p.name, kind: p.kind || 'district', approx: Boolean(p.approx), x: xy.x, y: xy.y });
     }
     this._buildLabelAnchors();
     this._buildRoadLabelCandidates();
@@ -1707,6 +1708,20 @@ class BasemapRenderer {
     for (const b of this.buildings) {
       if (!isVisible(b, 4)) continue;
       traceRing(ctx, b.pts, scr);
+      if (b.approx) {
+        // 位置为近似（影像目视勾绘、楼号未核实）：半透明填充 + 虚线轮廓，与实测建筑区分。
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = theme.building;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = theme.label;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = theme.building;
       ctx.fill();
       ctx.strokeStyle = theme.buildingEdge;
@@ -1778,7 +1793,8 @@ class BasemapRenderer {
       if (sx < -80 || sy < -30 || sx > width + 80 || sy > height + 30) continue;
       const fontSize = district ? (zoom > 1.6 ? 15 : zoom > 0.6 ? 14 : 12.5) : (zoom > 2.2 ? 12.5 : 11.5);
       ctx.font = `${district ? 700 : 600} ${fontSize}px ${LABEL_FONT_STACK}`;
-      const text = p.name;
+      // 位置为近似的地名在注记里直接写明。
+      const text = p.approx ? p.name + '（位置近似）' : p.name;
       const textW = ctx.measureText(text).width + (district ? text.length * 1.5 : 0);
       const boxH = fontSize + 4;
       const box = [sx - textW / 2 - 4, sy - boxH / 2, sx + textW / 2 + 4, sy + boxH / 2];
@@ -5914,7 +5930,7 @@ function renderResults(query, options = {}) {
           data-building="${escapeHtml(station.name)}" data-index="${index}" aria-selected="false">
           <span class="search-item-main">
             <span class="search-item-name">${highlightMatch(station.name, q)}</span>
-            <span class="search-item-meta">寻最近空闲桩 · 地图导引</span>
+            <span class="search-item-meta">${station.approx ? '<em class="search-item-approx">位置为近似</em> · ' : ''}寻最近空闲桩 · 地图导引</span>
           </span>
         </${itemTag}>`;
         return;
@@ -5964,17 +5980,18 @@ function buildBuildingIndex(basemap) {
     const name = (b.name || '').trim();
     if (!name || !Array.isArray(b.poly) || !b.poly.length) continue;
     let g = groups.get(name);
-    if (!g) { g = { name, lon: 0, lat: 0, n: 0 }; groups.set(name, g); }
+    if (!g) { g = { name, lon: 0, lat: 0, n: 0, approx: false }; groups.set(name, g); }
+    if (b.approx) g.approx = true;
     for (const [lon, lat] of b.poly) { g.lon += lon; g.lat += lat; g.n += 1; }
   }
-  const list = [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n }));
+  const list = [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n, approx: g.approx }));
   // 地名（园区、湖、广场、校门等）也可搜索，例如「三问园」「青年湖」。
   const seen = new Set(list.map((b) => b.name));
   for (const p of basemap?.places || []) {
     const name = (p?.name || '').trim();
     if (!name || seen.has(name) || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
     seen.add(name);
-    list.push({ name, lon: p.lon, lat: p.lat });
+    list.push({ name, lon: p.lon, lat: p.lat, approx: Boolean(p.approx) });
   }
   return list;
 }
@@ -6115,7 +6132,8 @@ function populateLegend() {
     <span class="legend-divider" aria-hidden="true"></span>
     <span class="legend-item"><i class="legend-shape is-bike" aria-hidden="true"></i>电动自行车</span>
     <span class="legend-item"><i class="legend-shape is-car" aria-hidden="true"></i>电动汽车</span>
-    <span class="legend-item"><i class="legend-badge" aria-hidden="true">柜</i>锂电柜</span>`;
+    <span class="legend-item"><i class="legend-badge" aria-hidden="true">柜</i>锂电柜</span>
+    <span class="legend-item" title="三问园及其 4 栋宿舍：据北洋维基和卫星影像目视勾绘，楼号未核实"><i class="legend-approx" aria-hidden="true"></i>虚线轮廓：位置为近似</span>`;
 }
 
 /* ---------------------------------------------------- 智能寻桩与地图导引 */

@@ -1290,6 +1290,20 @@ ul.search-results li {
   border-radius: 2px;
 }
 
+.legend-approx {
+  width: 13px;
+  height: 9px;
+  border: 1.5px dashed var(--text-2);
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+
+.search-item-approx {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--pin-mid, #e09a1a);
+}
+
 .legend-badge {
   display: inline-grid;
   place-items: center;

@@ -348,6 +348,7 @@ export class BasemapRenderer {
       const m = ringMetrics(geom);
       this.buildings.push(Object.assign({
         name: b.name || '',
+        approx: Boolean(b.approx),
         area: m.area,
         centroid: m.centroid,
       }, geom));
@@ -361,7 +362,7 @@ export class BasemapRenderer {
     for (const p of this.basemap.places || []) {
       if (!p || !p.name || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
       const xy = projectLonLat(p.lon, p.lat);
-      this.places.push({ name: p.name, kind: p.kind || 'district', x: xy.x, y: xy.y });
+      this.places.push({ name: p.name, kind: p.kind || 'district', approx: Boolean(p.approx), x: xy.x, y: xy.y });
     }
     this._buildLabelAnchors();
     this._buildRoadLabelCandidates();
@@ -507,6 +508,20 @@ export class BasemapRenderer {
     for (const b of this.buildings) {
       if (!isVisible(b, 4)) continue;
       traceRing(ctx, b.pts, scr);
+      if (b.approx) {
+        // 位置为近似（影像目视勾绘、楼号未核实）：半透明填充 + 虚线轮廓，与实测建筑区分。
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = theme.building;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = theme.label;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = theme.building;
       ctx.fill();
       ctx.strokeStyle = theme.buildingEdge;
@@ -578,7 +593,8 @@ export class BasemapRenderer {
       if (sx < -80 || sy < -30 || sx > width + 80 || sy > height + 30) continue;
       const fontSize = district ? (zoom > 1.6 ? 15 : zoom > 0.6 ? 14 : 12.5) : (zoom > 2.2 ? 12.5 : 11.5);
       ctx.font = `${district ? 700 : 600} ${fontSize}px ${LABEL_FONT_STACK}`;
-      const text = p.name;
+      // 位置为近似的地名在注记里直接写明。
+      const text = p.approx ? p.name + '（位置近似）' : p.name;
       const textW = ctx.measureText(text).width + (district ? text.length * 1.5 : 0);
       const boxH = fontSize + 4;
       const box = [sx - textW / 2 - 4, sy - boxH / 2, sx + textW / 2 + 4, sy + boxH / 2];

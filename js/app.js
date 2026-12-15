@@ -895,7 +895,7 @@ function renderResults(query, options = {}) {
           data-building="${escapeHtml(station.name)}" data-index="${index}" aria-selected="false">
           <span class="search-item-main">
             <span class="search-item-name">${highlightMatch(station.name, q)}</span>
-            <span class="search-item-meta">寻最近空闲桩 · 地图导引</span>
+            <span class="search-item-meta">${station.approx ? '<em class="search-item-approx">位置为近似</em> · ' : ''}寻最近空闲桩 · 地图导引</span>
           </span>
         </${itemTag}>`;
         return;
@@ -945,17 +945,18 @@ function buildBuildingIndex(basemap) {
     const name = (b.name || '').trim();
     if (!name || !Array.isArray(b.poly) || !b.poly.length) continue;
     let g = groups.get(name);
-    if (!g) { g = { name, lon: 0, lat: 0, n: 0 }; groups.set(name, g); }
+    if (!g) { g = { name, lon: 0, lat: 0, n: 0, approx: false }; groups.set(name, g); }
+    if (b.approx) g.approx = true;
     for (const [lon, lat] of b.poly) { g.lon += lon; g.lat += lat; g.n += 1; }
   }
-  const list = [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n }));
+  const list = [...groups.values()].map((g) => ({ name: g.name, lon: g.lon / g.n, lat: g.lat / g.n, approx: g.approx }));
   // 地名（园区、湖、广场、校门等）也可搜索，例如「三问园」「青年湖」。
   const seen = new Set(list.map((b) => b.name));
   for (const p of basemap?.places || []) {
     const name = (p?.name || '').trim();
     if (!name || seen.has(name) || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
     seen.add(name);
-    list.push({ name, lon: p.lon, lat: p.lat });
+    list.push({ name, lon: p.lon, lat: p.lat, approx: Boolean(p.approx) });
   }
   return list;
 }
@@ -1096,7 +1097,8 @@ function populateLegend() {
     <span class="legend-divider" aria-hidden="true"></span>
     <span class="legend-item"><i class="legend-shape is-bike" aria-hidden="true"></i>电动自行车</span>
     <span class="legend-item"><i class="legend-shape is-car" aria-hidden="true"></i>电动汽车</span>
-    <span class="legend-item"><i class="legend-badge" aria-hidden="true">柜</i>锂电柜</span>`;
+    <span class="legend-item"><i class="legend-badge" aria-hidden="true">柜</i>锂电柜</span>
+    <span class="legend-item" title="三问园及其 4 栋宿舍：据北洋维基和卫星影像目视勾绘，楼号未核实"><i class="legend-approx" aria-hidden="true"></i>虚线轮廓：位置为近似</span>`;
 }
 
 /* ---------------------------------------------------- 智能寻桩与地图导引 */

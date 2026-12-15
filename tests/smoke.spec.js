@@ -29,6 +29,21 @@ test('底图标注三问园，可搜索并定位', async ({ page }) => {
   await expect(page.locator('#search-results')).toBeHidden();
 });
 
+test('三问园及其宿舍在搜索结果和图例里标明位置为近似', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveClass(/app-ready/, { timeout: 15_000 });
+  await expect(page.locator('#legend')).toContainText('位置为近似');
+
+  await page.locator('#search-input').fill('三问园');
+  const items = page.locator('.search-item-building');
+  await expect(items.filter({ hasText: '三问园宿舍' }).first()).toContainText('位置为近似');
+  await expect(items.filter({ hasText: /^\s*三问园\s/ }).first()).toContainText('位置为近似');
+
+  // 实测建筑不带近似标记
+  await page.locator('#search-input').fill('郑东图书馆');
+  await expect(items.filter({ hasText: '郑东图书馆' }).first()).not.toContainText('位置为近似');
+});
+
 test('底图失败不阻断站点搜索', async ({ page }) => {
   await page.route('**/data/basemap.json', (route) => route.abort());
   await page.goto('/');
