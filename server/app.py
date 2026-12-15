@@ -201,9 +201,8 @@ def _word_at(s: str, i: int, word: str, ignore_case: bool = False) -> int:
     return j
 
 
-def _find_word(s: str, start: int, word: str, ignore_case: bool = False) -> int:
-    """start 之后第一个完整出现的 word 的下标，没有则 -1。"""
-    hay = s.upper() if ignore_case else s
+def _find_word(hay: str, s: str, start: int, word: str, ignore_case: bool = False) -> int:
+    """start 之后第一个完整出现的 word 的下标，没有则 -1。hay 是 s 本身或预先算好的 s.upper()。"""
     i = max(start, 0)
     while True:
         i = hay.find(word, i)
@@ -255,11 +254,27 @@ def _semicolon_on_line(s: str, i: int) -> bool:
     return ";" in seg
 
 
-def _scan_select(s: str) -> bool:
+def _cjk_prefix_flags(s: str) -> bytearray:
+    """flags[i] = 1 表示同一行里、下标 i 之前出现过 CJK 字符。一次线性扫描算好，避免每个关键字都回头扫一遍。"""
+    flags = bytearray(len(s))
+    seen = 0
+    for i, ch in enumerate(s):
+        if ch == "\n":
+            seen = 0
+        flags[i] = seen
+        if not seen and ("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff"):
+            seen = 1
+    return flags
+
+
+def _scan_select(s: str, upper: str, cjk: bytearray) -> bool:
     n = len(s)
     pos = 0
+    # 缓存「从 from_from 起向后找到的 FROM」；之后的查找起点只会往后走，所以总查找量是线性的。
+    from_from = -1
+    from_found = -1
     while True:
-        k = _find_word(s, pos, "SELECT", True)
+        k = _find_word(upper, s, pos, "SELECT", True)
         if k < 0:
             return False
         pos = k + 6
@@ -271,9 +286,15 @@ def _scan_select(s: str) -> bool:
         if d >= 0 and d < n and (s[d] in _SQL_SPACE or s.startswith(("/*", "--"), d)):
             j = _skip_sql_space(s, d)
         col_start = j
-        f = _find_word(s, col_start, "FROM", True)
-        if f < 0:
+        if cjk[k]:
             continue
+        if from_found < 0 or from_from > col_start or (from_found >= 0 and from_found < col_start):
+            from_from = col_start
+            from_found = _find_word(upper, s, col_start, "FROM", True)
+        f = from_found
+        if f < 0:
+            # 后面再也没有 FROM，之后的 SELECT 也不可能成立
+            return False
         from_kw = s[f : f + 4]
         cols = s[col_start:f]
         if not cols.strip(_SQL_SPACE) and not cols.replace("/*", "").replace("*/", "").replace("--", "").strip(_SQL_SPACE):
@@ -298,13 +319,15 @@ def _scan_select(s: str) -> bool:
             return True
 
 
-def _scan_delete(s: str, in_fence: bool) -> bool:
+def _scan_delete(s: str, upper: str, cjk: bytearray, in_fence: bool) -> bool:
     pos = 0
     while True:
-        k = _find_word(s, pos, "DELETE", True)
+        k = _find_word(upper, s, pos, "DELETE", True)
         if k < 0:
             return False
         pos = k + 6
+        # 同一行里前面有中文：只有后面紧跟 WHERE 等子句、明显是真 SQL 时才算；否则当作中文说明里提到的命令。
+        cjk_before = cjk[k]
         j = _skip_sql_space(s, k + 6)
         if j == k + 6:
             continue
@@ -317,7 +340,7 @@ def _scan_delete(s: str, in_fence: bool) -> bool:
         kw_upper = s[k : k + 6] == "DELETE" and s[j : j + 4] == "FROM"
         if not kw_upper and not _semicolon_on_line(s, t):
             continue
-        if in_fence or _occupies_line(s, k, t) or _at_statement_end(s, t):
+        if not cjk_before and (in_fence or _occupies_line(s, k, t) or _at_statement_end(s, t)):
             return True
         m = _skip_sql_space(s, t)
         for clause in _DELETE_CLAUSES:
@@ -327,9 +350,13 @@ def _scan_delete(s: str, in_fence: bool) -> bool:
 
 
 def _has_sql_statement(text: str, in_fence: bool = False) -> bool:
+    upper = text.upper()
+    if len(upper) != len(text):
+        upper = text  # 极少数字符大写后长度变化，退回逐处比较（_word_at 仍按 ignore_case 判断）
+    cjk = _cjk_prefix_flags(text)
     return bool(
-        _scan_select(text)
-        or _scan_delete(text, in_fence)
+        _scan_select(text, upper, cjk)
+        or _scan_delete(text, upper, cjk, in_fence)
         or _SQL_OTHER_UPPER.search(text)
         or _SQL_OTHER_ANYCASE.search(text)
     )

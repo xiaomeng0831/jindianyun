@@ -260,3 +260,44 @@ def test_guard_is_fast_on_whitespace_floods(app_module, n):
         app_module.looks_like_code(text)
         elapsed = time.perf_counter() - start
         assert elapsed < 0.1, (n, repr(text[:30]), elapsed)
+
+
+
+# ---- 2026-12-15c 复审：同一行里关键字前面有中文时不按 SQL 命中 ----
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "如果想彻底清除收藏，可以在浏览器控制台执行 DELETE FROM localStorage。",
+        "收藏数据保存在浏览器里，清除方法是 DELETE FROM localStorage。",
+        "想删除收藏时，可以 DELETE FROM favorites。",
+        "开发者调试时可能会写 DELETE FROM favorites",
+        "要清空收藏，执行 DELETE FROM favorites；然后刷新。",
+        "如果在控制台输入 SELECT name FROM stations，会返回站点名称。",
+        "页面不会执行 SELECT * FROM stations 这类查询。",
+    ],
+)
+def test_sql_mentioned_after_chinese_on_same_line_passes(app_module, chat_client, reply):
+    assert not app_module.looks_like_code(reply), reply
+    client = chat_client(reply)
+    assert ask(client).json()["reply"] == reply
+
+
+@pytest.mark.parametrize("n", [16000, 32000, 64000, 128000])
+def test_guard_is_fast_on_repeated_keywords(app_module, n):
+    """「SELECT 」大量重复等关键字重复输入，耗时须接近线性，128k 字也在几十毫秒量级。"""
+    import time
+
+    inputs = [
+        "SELECT " * (n // 7),
+        "select " * (n // 7),
+        "DELETE FROM " * (n // 12),
+        "SELECT FROM " * (n // 12),
+        ("SELECT " + " " * 5) * (n // 12),
+        "SELECT * FROM " * (n // 14),
+    ]
+    for text in inputs:
+        start = time.perf_counter()
+        app_module.looks_like_code(text)
+        elapsed = time.perf_counter() - start
+        assert elapsed < 0.5, (n, repr(text[:20]), elapsed)
