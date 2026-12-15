@@ -135,10 +135,27 @@ _CODE_FENCE_LANGS = frozenset({
     "php", "rb", "ruby", "java", "go", "golang", "rust", "rs",
     "c", "cpp", "powershell", "ps1",
 })
-_SQL_KEYWORDS = re.compile(
-    r"\b(?:DROP|INSERT|UPDATE|DELETE|CREATE|ALTER)\b",
+# 只认完整的 SQL 语句，不认单个英文词：正常中文回答里的 update、create、delete 不算代码。
+# 关键词全大写时按语句结构判断；小写或混写时还要以分号结尾，才当成 SQL。
+_SQL_STATEMENT_SHAPES = (
+    r"\bSELECT\s+(?:DISTINCT\s+)?(?:\*|[A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)\s+FROM\s+[A-Za-z_][\w.]*",
+    r"\bINSERT\s+INTO\s+[A-Za-z_][\w.]*\s*(?:\([^)\n]*\)\s*)?(?:VALUES|SELECT)\b",
+    r"\bUPDATE\s+[A-Za-z_][\w.]*\s+SET\s+[A-Za-z_][\w.]*\s*=",
+    r"\bDELETE\s+FROM\s+[A-Za-z_][\w.]*(?:\s+WHERE\b|\s*;)",
+    r"\b(?:CREATE|DROP)\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|SCHEMA|VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|USER)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?[A-Za-z_][\w.]*",
+    r"\bALTER\s+(?:TABLE|DATABASE|SCHEMA|VIEW|USER)\s+[A-Za-z_][\w.]*",
+    r"\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z_][\w.]*",
+)
+_SQL_STATEMENT_UPPER = re.compile("|".join(_SQL_STATEMENT_SHAPES))
+_SQL_STATEMENT_ANYCASE = re.compile(
+    "(?:" + "|".join(_SQL_STATEMENT_SHAPES) + r")[^;\n]*;",
     re.IGNORECASE,
 )
+
+
+def _has_sql_statement(text: str) -> bool:
+    return bool(_SQL_STATEMENT_UPPER.search(text) or _SQL_STATEMENT_ANYCASE.search(text))
+
 _SHELL_COMMAND = re.compile(
     r"^[ \t]*(?:\$[ \t]*)?(?:sudo|rm|chmod|curl|wget)\b",
     re.IGNORECASE,
@@ -180,9 +197,7 @@ def _code_signals(text: str) -> int:
         score += 1
     if re.search(r"(?m)^(?:    |\t)\S", text) and re.search(r"(?m)^[ \t]*(?:def|class|if|for|while|function)\b", text):
         score += 1
-    if re.search(r"\bSELECT\b[\s\S]{0,240}\bFROM\b", text, re.IGNORECASE):
-        score += 2
-    if _SQL_KEYWORDS.search(text):
+    if _has_sql_statement(text):
         score += 2
     if re.search(r"(?m)^[ \t]*\$\s+\S", text) or re.search(r"(?m)^#!", text):
         score += 2

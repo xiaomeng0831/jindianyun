@@ -116,3 +116,39 @@ def test_fenced_text_list_stays_allowed(app_module):
 def test_chinese_mention_of_rm_is_not_a_shell_command(app_module):
     reply = "请不要在站点说明里写 rm 命令，地图上只看空闲插口。"
     assert not app_module.looks_like_code(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "如果地图没有 update，请下拉刷新页面。",
+        "你可以 create 一个收藏，不需要时再 delete 掉。",
+        "站点数据每 5 分钟 UPDATE 一次，DELETE 收藏后无法恢复。",
+        "Please update the page and delete old favorites.",
+        "UPDATE：格园1斋的插口已恢复，可以 create 新的提醒。",
+        "请先 select 一个站点，再从列表 from 上到下查看。",
+        "Drop by 格园1斋 later; the create button is on the top bar.",
+        "已 alter 显示顺序，insert 新站点后会自动刷新。",
+    ],
+)
+def test_ordinary_answers_with_sql_words_pass(app_module, chat_client, reply):
+    """反例：普通回答里出现 update/create/delete 等单词，不是 SQL 语句，不应被拦。"""
+    assert not app_module.looks_like_code(reply), reply
+    client = chat_client(reply)
+    assert ask(client).json()["reply"] == reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "drop table stations;",
+        "执行 DELETE FROM stations WHERE id = 1 就能清空。",
+        "update stations set name = 'x';",
+        "SELECT * FROM stations",
+        "TRUNCATE TABLE stations;",
+    ],
+)
+def test_complete_sql_statements_outside_fences_are_blocked(app_module, chat_client, reply):
+    assert app_module.looks_like_code(reply), reply
+    client = chat_client(reply)
+    assert ask(client).json()["reply"] == app_module.OFF_TOPIC_REPLY
