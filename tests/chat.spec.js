@@ -375,3 +375,35 @@ test('服务端限流（429）时显示限流提示，不用本地概况盖掉',
   await expect(page.locator('.chat-bubble.is-error')).toContainText('提问太频繁了，请稍等一会儿再试。');
   await expect(page.locator('.chat-bubble.is-assistant')).toHaveCount(0);
 });
+
+// 气泡前面有给读屏用的「助手说：」前缀，其余部分必须与服务端回复逐字一致。
+const exactReply = (text) => new RegExp('^(?:助手说：)?' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
+
+test('服务端正常返回时原样显示回复，不换成本地全校概况', async ({ page }) => {
+  const replies = [
+    '我这里没有提供充电站的实时状态信息，无法判断哪些站点空闲。食堂的位置可以在校园地图上搜索楼宇名称查看。',
+    '目前无法判断哪些站点最空，建议直接看地图上的绿色图钉。',
+  ];
+  let i = 0;
+  await page.route(CHAT_URL, async (route) => {
+    await fulfillChat(route, 200, { reply: replies[Math.min(i, replies.length - 1)] });
+    if (route.request().method() === 'POST') i += 1;
+  });
+
+  await ready(page);
+  await page.locator('#chat-launcher').click();
+
+  await page.locator('#chat-input').fill('食堂在哪里');
+  await page.locator('#chat-send').click();
+  const first = page.locator('.chat-bubble.is-assistant').nth(0);
+  await expect(first).toHaveText(exactReply(replies[0]));
+
+  await page.locator('#chat-input').fill('哪些站点现在比较空？');
+  await page.locator('#chat-send').click();
+  const second = page.locator('.chat-bubble.is-assistant').nth(1);
+  await expect(second).toHaveText(exactReply(replies[1]));
+
+  await expect(page.locator('#chat-log')).not.toContainText('在线助手暂时连不上');
+  await expect(page.locator('#chat-log')).not.toContainText('Top 5');
+  await expect(page.locator('.chat-bubble.is-error')).toHaveCount(0);
+});
