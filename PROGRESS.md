@@ -1,5 +1,12 @@
 # 进度：津电云
 
+> **2026-12-01 现状备忘**
+>
+> - 主线是 GitHub [`xiaomeng0831/jindianyun`](https://github.com/xiaomeng0831/jindianyun) 的 `origin/main`（`84bcc1c`，2026-11-28 00:59 Asia/Shanghai）。
+> - 仓库里能核实的：`server/app.py` 只提供 `GET /healthz`（只说明进程在听，不校验上游密钥）和 `POST /api/chat` 两个路由，自检方法见 `server/README.md`。线上进程是否与仓库 `server/app.py` 完全一致，仓库内没有证据，待部署侧确认。
+> - 哪些改动已合入、哪些还在评审，以 GitHub 上 main 的提交记录和 PR 列表为准，这里不记会过时的 PR 状态。main 已有本地事实问答引擎 `answerChatLocally`。
+> - 下面正文是按时间写下的工作记录。早期条目里的站点数量、`file://` 不可用、用 8765 预览静态页等，已被后续提交取代；以 README、`CLAUDE.md` 和本备忘为准。
+
 ## 目标
 天津大学北洋园校区电动车充电桩实时状态在线查看。地图上显示点位 → 点进去看插口总数、占用/空闲编号、占用插口的预计结束时间。最终发布到 GitHub。
 
@@ -181,7 +188,7 @@
 ### 3. 数据规范与注意事项
 - 自行车站总插口为 **229** 个（对齐北洋维基明细表，勿改回 220）；锂电柜为 **8** 组；
 - 底图为零依赖离线矢量，绘制直接基于 Canvas 2D，无外部地图供应商 API Key；
-- 本地开发请通过 HTTP 服务器访问，`file://` 会被浏览器阻止加载 ES Modules 与 JSON 数据。
+- 本地开发推荐双击 `启动服务.command` 或使用 `python3 -m http.server 8080`（不要占用 8765）。也可以直接双击 `index.html`（走 `js/file-fallback.js`）；改过 `js/*.js` 或 `data/*.json` 后必须重新运行 `node scripts/build_file_fallback.mjs`。PWA 离线缓存请通过 HTTP 访问。
 
 ## 关键决策与坑
 - **数据源**：模拟数据 + 可插拔适配器（用户选定）。真实接口（常青藤智能充电 m.sgdq123.com:8601）只留接口位，不实现。

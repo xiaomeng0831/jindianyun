@@ -42,16 +42,22 @@
 
 ## 快速开始
 
-本站不需要安装任何依赖，也不需要构建。由于浏览器对 ES Modules 与 `fetch()` 的限制，**请通过静态服务器打开**；直接双击 `index.html`（`file://` 协议）会因跨域限制而加载失败。
+本站不需要安装任何依赖，也不需要构建。**推荐用本地静态服务器打开**（macOS 也可双击根目录的 `启动服务.command`，默认 8080，占用时顺延到 8081）。请不要占用 `8765`，那是问答后端的默认端口。
+
+直接双击 `index.html`（`file://` 协议）也可以查看地图和本地问答：页面会改走 `js/file-fallback.js` 单文件回退包。改过 `js/*.js`（除这个回退包本身）或 `data/*.json` 之后，必须先运行 `node scripts/build_file_fallback.mjs`，否则双击打开的仍是旧代码。Service Worker / 添加到主屏幕等 PWA 能力请通过 HTTP（本地服务器或 GitHub Pages）使用。
 
 ```bash
 cd 津电云      # 或你的项目目录
-python3 -m http.server 8000
+python3 -m http.server 8080
 ```
 
-然后访问 <http://localhost:8000>。
+然后访问 <http://localhost:8080>。改完脚本或数据后建议再跑一次全链路校验：
 
-本地页面可以打开助手面板。生产接口的 CORS 只允许 `https://xiaomeng0831.github.io`，所以在 localhost 里提问会看到「助手服务暂时连不上，请稍后再试。地图仍可正常使用。」地图数据不走这个接口。
+```bash
+node scripts/verify_all.mjs
+```
+
+本地页面可以打开助手面板。生产接口的 CORS 只允许 `https://xiaomeng0831.github.io`，所以在 localhost 里向远端模型提问会失败；站点概况、寻桩和地图用法类问题可由页面上的本地事实引擎回答。地图数据不走问答接口。
 
 可选冒烟测试（不参与 GitHub Pages 部署，站点运行时仍然零依赖）：
 
@@ -67,7 +73,7 @@ npm run test:e2e
 
 ```bash
 npx serve .          # Node.js 环境
-php -S localhost:8000
+php -S localhost:8080
 ```
 
 浏览器要求：支持 ES Modules、Canvas 2D、`fetch` 与 CSS 自定义属性的现代浏览器（Chrome / Edge / Firefox / Safari 近两年版本均可）。
@@ -113,10 +119,11 @@ php -S localhost:8000
 ```text
 index.html + css/                页面结构与主题
 └── js/app.js                    应用入口与状态编排
-    ├── js/map.js                地图交互（平移 / 缩放 / 选点）
+    ├── js/map.js                地图交互（平移 / 缩放 / 选点 / 寻桩导引线）
     ├── js/basemap.js            离线矢量底图渲染（Canvas）
     ├── js/panel.js              站点详情面板
-    ├── js/chat.js               悬浮问答助手（CHAT_API_URL）
+    ├── js/recommend.js          智能寻桩、全校总览聚合、本地事实问答
+    ├── js/chat.js               悬浮问答助手（远端 CHAT_API_URL + 本地回退）
     └── js/format.js             中文格式化工具
 
 数据适配器（默认 js/mock-adapter.js）
@@ -170,6 +177,9 @@ flowchart LR
 .
 ├── index.html               单页入口
 ├── 404.html                 GitHub Pages 404 页面
+├── manifest.webmanifest     PWA 清单
+├── sw.js                    Service Worker 离线缓存
+├── 启动服务.command          macOS 一键启动本地 8080 静态服务
 ├── .env.example             常青藤本地代理环境变量模板
 ├── css/                     样式（CSS 自定义属性 + 深浅色主题）
 ├── js/                      零构建 ES Modules
@@ -177,11 +187,13 @@ flowchart LR
 │   ├── basemap.js           离线矢量底图渲染
 │   ├── map.js               地图交互、视野控件与站点图钉
 │   ├── panel.js             站点详情面板（含 24h 占用趋势图）
-│   ├── chat.js              悬浮问答助手（CHAT_API_URL、最近 12 轮）
+│   ├── chat.js              悬浮问答助手（CHAT_API_URL、最近 12 轮、本地回退）
+│   ├── recommend.js         智能寻桩、全校总览聚合、本地事实问答
 │   ├── format.js            中文格式化工具
 │   ├── adapter.js           数据适配器契约与校验工具
 │   ├── mock-adapter.js      默认模拟数据适配器（含作息曲线）
-│   └── http-adapter.js      HTTP 实时数据适配器（含退避与混合回退）
+│   ├── http-adapter.js      HTTP 实时数据适配器（含退避与混合回退）
+│   └── file-fallback.js     `file://` 单文件回退包（由脚本生成，不要手改）
 ├── data/
 │   ├── basemap.json         OSM 提取的校园矢量底图（112 建筑 / 276 道路）
 │   └── stations.json        26 个充电站点静态信息（18 自行车 + 8 汽车）
@@ -195,7 +207,9 @@ flowchart LR
 │   ├── requirements.txt     线上使用的 Python 依赖版本
 │   ├── jindianyun-chat.service
 │   └── Caddyfile.example    域名与 ACME 邮箱为占位符
-└── scripts/                 数据构建与本地代理脚本
+└── scripts/                 数据构建、校验与本地代理脚本
+    ├── verify_all.mjs       全链路自动化回归（改代码后建议必跑）
+    ├── build_file_fallback.mjs  生成 js/file-fallback.js
     ├── build_basemap.js     从 OSM 原始数据构建 data/basemap.json
     ├── build_stations.js    按命名建筑生成 data/stations.json
     └── cqt_proxy.mjs        常青藤智能充电本地缓存代理服务（Node 18+）
@@ -226,7 +240,7 @@ flowchart LR
 node scripts/cqt_proxy.mjs
 
 # 2. 在浏览器中通过 ?adapter=http 启用 HTTP 适配器
-open "http://localhost:8000/?adapter=http"
+open "http://localhost:8080/?adapter=http"
 ```
 
 如需填入个人抓包获得的 `OPEN_ID`，请复制 `.env.example` 为 `.env` 后配置。步骤、接口契约与合规注意事项见 [docs/adapter-guide.md](docs/adapter-guide.md) 与 [docs/real-data.md](docs/real-data.md)。
@@ -241,8 +255,9 @@ open "http://localhost:8000/?adapter=http"
 - [x] 站点分类筛选、常用站点收藏（`localStorage`）与 24 小时占用趋势图
 - [x] 模拟数据适配器 + HTTP 实时数据适配器（`js/http-adapter.js`）+ 本地代理脚手架（`scripts/cqt_proxy.mjs`）
 - [x] 悬浮问答助手（`js/chat.js`）与不含密钥的参考后端（`server/`）
-- [ ] 实地核实其余 6 处电动汽车站点的精确快慢充车位数
-- [ ] PWA / 离线缓存与主屏图标
+- [x] PWA / 离线缓存与主屏图标（`manifest.webmanifest` + `sw.js`）
+- [ ] 实地核实其余 6 处电动汽车站点的精确快慢充车位数，以及锂电柜落位
+- [ ] 接入真实充电数据源（常青藤自行车桩；优易充 / 国网等汽车桩）
 - [ ] 多校区支持
 
 ## 参与贡献
@@ -253,7 +268,7 @@ open "http://localhost:8000/?adapter=http"
 - **原生 ES Modules**：新增模块使用 `import` / `export`，保证纯浏览器可直接运行；
 - **中文界面**：所有用户可见文案使用简体中文；
 - **数据修正**：请附上可核实的来源；不要提交通过非公开接口抓取的个人数据或凭据。问答密钥只放在服务器的 `~/.sf_key`；
-- **本地验证**：提交前用 `python3 -m http.server` 打开页面，检查桌面端与移动端、浅色与深色主题；
+- **本地验证**：提交前先跑 `node scripts/verify_all.mjs`，再用 `python3 -m http.server 8080` 打开页面，检查桌面端与移动端、浅色与深色主题；改过 `js/` 或 `data/` 时同步更新 `js/file-fallback.js`；
 - **适配器改动**：遵循 [适配器开发指南](docs/adapter-guide.md) 的接口契约。
 
 ## 许可证

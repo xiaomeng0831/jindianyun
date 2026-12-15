@@ -11,13 +11,15 @@
 ```bash
 git clone https://github.com/xiaomeng0831/jindianyun.git
 cd jindianyun
-python3 -m http.server 8000
-# 打开 http://localhost:8000
+python3 -m http.server 8080
+# 打开 http://localhost:8080
 ```
 
-> 直接双击 `index.html` 用 `file://` 打开**不行**——ES 模块和 `fetch` 会被浏览器的同源策略拦住。
+macOS 也可双击 `启动服务.command`（默认 8080，被占用时顺延到 8081）。不要占用 `8765`（问答后端端口）。
 
-本地可以点开问答面板。生产接口只允许来源 `https://xiaomeng0831.github.io`，所以在 localhost 里发送会提示助手服务暂时连不上。这不影响地图。冒烟测试会拦截该请求。
+直接双击 `index.html`（`file://`）也可以查看地图：页面会加载 `js/file-fallback.js`。改过 `js/*.js` 或 `data/*.json` 后必须运行 `node scripts/build_file_fallback.mjs`，否则双击打开的是旧代码。开发联调和 PWA 请继续用 HTTP 服务器。
+
+本地可以点开问答面板。生产接口只允许来源 `https://xiaomeng0831.github.io`，所以在 localhost 里向远端模型提问会被 CORS 拦住；站点概况类问题可由页面本地事实引擎回答。这不影响地图。冒烟测试会拦截远端请求。
 
 ## 代码结构
 
@@ -25,11 +27,13 @@ python3 -m http.server 8000
 | --- | --- |
 | `index.html` | 页面骨架（只有结构，没有内联逻辑） |
 | `css/style.css` | 全部样式，CSS 变量控制浅色/深色 |
-| `js/app.js` | 入口：加载数据、接线、搜索、面板调度 |
-| `js/map.js` | Canvas 地图视图：平移、缩放、图钉、tooltip |
+| `js/app.js` | 入口：加载数据、接线、搜索、面板调度、总览与寻桩 |
+| `js/map.js` | Canvas 地图视图：平移、缩放、图钉、tooltip、寻桩导引线 |
 | `js/basemap.js` | 读取 `data/basemap.json` 并绘制各图层 |
 | `js/panel.js` | 站点详情面板 |
+| `js/recommend.js` | 智能寻桩、全校总览聚合、本地事实问答 |
 | `js/chat.js` | 悬浮问答助手。接口地址只改 `CHAT_API_URL` |
+| `js/file-fallback.js` | `file://` 回退包，由脚本生成，不要手改 |
 | `js/http-adapter.js` | 可选的 HTTP 实时数据适配器（`?adapter=http`） |
 | `js/adapter.js` | 数据适配器契约（权威定义） |
 | `js/mock-adapter.js` | 模拟数据实现 |
@@ -52,11 +56,17 @@ python3 -m http.server 8000
 # 1. 语法检查（ES 模块）
 for f in js/*.js; do node --input-type=module --check < "$f" || echo "FAIL $f"; done
 
-# 2. 起服务器，浏览器里实际点一遍
-python3 -m http.server 8000
+# 2. 全链路回归（底图、站点口径、模拟适配器、寻桩与本地问答等）
+node scripts/verify_all.mjs
+
+# 3. 若改过 js/*.js 或 data/*.json，重建 file:// 回退包
+node scripts/build_file_fallback.mjs
+
+# 4. 起服务器，浏览器里实际点一遍（不要用 8765 端口）
+python3 -m http.server 8080
 ```
 
-请确认：地图能画出来、搜索能出结果、点站点能开面板、点插口能看到预计结束时间、移动端没有横向滚动。本地打开时可以点开问答面板；向生产接口提问会被 CORS 拒绝，页面会提示助手服务暂时连不上，地图应仍能使用。
+请确认：地图能画出来、搜索能出结果、点站点能开面板、点插口能看到预计结束时间、移动端没有横向滚动。本地打开时可以点开问答面板；向生产接口提问会被 CORS 拒绝，站点概况类问题可由本地引擎回答，地图应仍能使用。
 
 改过 `server/app.py` 时再跑一次语法检查：
 
