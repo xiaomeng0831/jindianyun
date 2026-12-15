@@ -175,3 +175,88 @@ def test_select_expressions_and_bare_delete_are_blocked(app_module, chat_client,
     assert app_module.looks_like_code(reply), reply
     client = chat_client(reply)
     assert ask(client).json()["reply"] == app_module.OFF_TOPIC_REPLY
+
+
+
+# ---- 2026-12-15b 复审：误伤与性能 ----
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "收藏存在 localStorage，DELETE FROM localStorage 即可清除。",
+        "DELETE FROM the favorites list by tapping the star.",
+        "select * from stations",
+        "步骤：先打开收藏，DELETE FROM localStorage 即可，然后再刷新。",
+    ],
+)
+def test_delete_from_inside_sentences_and_lowercase_select_pass(app_module, chat_client, reply):
+    assert not app_module.looks_like_code(reply), reply
+    client = chat_client(reply)
+    assert ask(client).json()["reply"] == reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "DELETE FROM stations",
+        "DELETE FROM stations。",
+        "可以这样清空：\nDELETE FROM stations\n然后再刷新。",
+        FENCE + "\nDELETE FROM localStorage 即可\n" + FENCE,
+        "执行 DELETE FROM stations WHERE id = 1 就能清空。",
+    ],
+)
+def test_delete_from_statement_positions_are_blocked(app_module, reply):
+    assert app_module.looks_like_code(reply), reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Select * From stations",
+        "select * FROM stations",
+        "SELECT * from stations",
+        "SELECT*FROM stations",
+        "SELECT " + ", ".join(["COUNT(c)"] * 30) + " FROM stations",
+        "SELECT * FROM " + chr(96) + "stations" + chr(96),
+        "SELECT * FROM [stations]",
+        'SELECT * FROM "stations"',
+        "SELECT/**/*/**/FROM stations",
+        "SELECT -- c\n* FROM stations",
+    ],
+)
+def test_select_structure_variants_are_blocked(app_module, reply):
+    assert app_module.looks_like_code(reply), reply
+
+
+def _perf_inputs(n):
+    return [
+        "SELECT " + " " * n,
+        "select " + " " * n,
+        "SELECT " + "\t" * n,
+        "SELECT " + "\u3000" * n,
+        "SELECT " + "\n" * n,
+        "SELECT " + (" \t\u3000\n" * n)[:n],
+        "SELECT DISTINCT " + " " * n,
+        "SELECT " + " " * n + "FROM" + " " * n,
+        "SELECT*" + " " * n,
+        ("SELECT " + " " * 20) * (n // 26),
+        "SELECT /*" + " " * n,
+        "SELECT --" + " " * n,
+        "DELETE FROM " + " " * n,
+        ("DELETE FROM " + " " * 10) * (n // 22),
+        FENCE + "\nSELECT " + " " * n + "\n" + FENCE,
+        FENCE + "\nSELECT " + " " * n,
+        "SELECT " + " " * n + "FROM " + chr(96) * n,
+    ]
+
+
+@pytest.mark.parametrize("n", [2000, 4000, 8000])
+def test_guard_is_fast_on_whitespace_floods(app_module, n):
+    """ReDoS 回归：SELECT/DELETE 后跟大量空白及变体，每次都必须在几十毫秒内返回。"""
+    import time
+
+    for text in _perf_inputs(n):
+        start = time.perf_counter()
+        app_module.looks_like_code(text)
+        elapsed = time.perf_counter() - start
+        assert elapsed < 0.1, (n, repr(text[:30]), elapsed)

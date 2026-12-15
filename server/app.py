@@ -136,37 +136,204 @@ _CODE_FENCE_LANGS = frozenset({
     "c", "cpp", "powershell", "ps1",
 })
 # 只认完整的 SQL 语句，不认单个英文词：正常中文回答里的 update、create、delete 不算代码。
-# 关键词全大写时按语句结构判断；小写或混写时还要以分号结尾，才当成 SQL。
-_SQL_STATEMENT_SHAPES = (
-    r"\bSELECT\s+(?:DISTINCT\s+)?(?:\*|[A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)\s+FROM\s+[A-Za-z_][\w.]*",
-    r"\bselect\s+(?:distinct\s+)?[^;\n]{1,200}?\s+from\s+[A-Za-z_][\w.]*",
+# SELECT / DELETE 用逐字线性扫描识别（见下方），其余语句用结构正则；关键词全大写时按结构判断，
+# 小写或混写时还要以分号结尾，才当成 SQL。
+_SQL_OTHER_SHAPES = (
     r"\bINSERT\s+INTO\s+[A-Za-z_][\w.]*\s*(?:\([^)\n]*\)\s*)?(?:VALUES|SELECT)\b",
     r"\bUPDATE\s+[A-Za-z_][\w.]*\s+SET\s+[A-Za-z_][\w.]*\s*=",
-    r"\bDELETE\s+FROM\s+[A-Za-z_][\w.]*",
     r"\b(?:CREATE|DROP)\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|SCHEMA|VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|USER)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?[A-Za-z_][\w.]*",
     r"\bALTER\s+(?:TABLE|DATABASE|SCHEMA|VIEW|USER)\s+[A-Za-z_][\w.]*",
     r"\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z_][\w.]*",
 )
-# 全大写关键词按语句结构判断。全小写的形状（select … from）只在关键词确实是小写时匹配，
-# 用来补上「select * from stations;」这类以分号结尾的小写语句；大写 SELECT 另有任意列表达式规则。
-_SQL_STATEMENT_UPPER = re.compile("|".join(p for p in _SQL_STATEMENT_SHAPES if not p.startswith(r"\bselect")))
-
-
-_SQL_ANYCASE_SHAPES = tuple(p for p in _SQL_STATEMENT_SHAPES if not p.startswith(r"\bSELECT"))
-_SQL_STATEMENT_ANYCASE = re.compile(
-    "(?:" + "|".join(_SQL_ANYCASE_SHAPES) + r")[^;\n]*;",
+_SQL_OTHER_UPPER = re.compile("|".join(_SQL_OTHER_SHAPES))
+_SQL_OTHER_ANYCASE = re.compile(
+    "(?:" + "|".join(_SQL_OTHER_SHAPES) + r")[^;\n]*;",
     re.IGNORECASE,
 )
-# 全大写 SELECT：列可以是任意表达式（COUNT(*)、s.name, MAX(x) 等）。
-_SQL_SELECT_UPPER = re.compile(r"\bSELECT\s+(?:DISTINCT\s+)?[^;\n]{1,200}?\s+FROM\s+[A-Za-z_][\w.]*")
+
+# ---------------------------------------------------------------------------
+# SELECT / DELETE 识别：逐字线性扫描，不用「空白 + 任意字符 + 空白」这类会重叠回溯的正则（ReDoS）。
+#   - SELECT … FROM 表：
+#       SELECT 与 FROM 都全大写时，列可以是任意表达式；
+#       大小写混写（不是全小写）且不带分号时，列部分要像 SQL（含 * ( ) , = ，或只是一个标识符）；
+#       全小写时必须以分号结尾才算，避免误伤英文句子（please select a station from the list）。
+#   - DELETE FROM 表：后面紧跟 WHERE / USING / RETURNING / LIMIT / ORDER 子句，
+#       或语句在分号、句末标点、行尾、文末结束，或独占一行，或在无语言标签的代码围栏里，才算 SQL。
+#       中文句子中间的「DELETE FROM localStorage 即可清除」不算。
+#   - 表名可以是 ASCII 标识符，或用反引号、双引号、方括号括起来的名字。中文表名不认，
+#     否则「DELETE FROM 本地存储即可清除」这类中文句子会被误伤。
+#   - 关键字与列之间的 /* … */、-- … 注释按空白跳过。
+# ---------------------------------------------------------------------------
+_SQL_SPACE = " \t\r\n\f\v\u3000\u00a0"
+_SQL_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+_SENTENCE_END = frozenset(";；。！？!?.")
+_DELETE_CLAUSES = ("WHERE", "USING", "RETURNING", "LIMIT", "ORDER")
 
 
-def _has_sql_statement(text: str) -> bool:
+def _skip_sql_space(s: str, i: int) -> int:
+    n = len(s)
+    while i < n:
+        if s[i] in _SQL_SPACE:
+            i += 1
+        elif s.startswith("/*", i):
+            j = s.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif s.startswith("--", i):
+            j = s.find("\n", i + 2)
+            i = n if j < 0 else j + 1
+        else:
+            break
+    return i
+
+
+def _word_at(s: str, i: int, word: str, ignore_case: bool = False) -> int:
+    """word 在 i 处以完整单词出现时返回其后的下标，否则 -1。"""
+    j = i + len(word)
+    if i < 0 or j > len(s):
+        return -1
+    got = s[i:j]
+    if (got.upper() if ignore_case else got) != word:
+        return -1
+    if i > 0 and s[i - 1] in _SQL_WORD_CHARS:
+        return -1
+    if j < len(s) and s[j] in _SQL_WORD_CHARS:
+        return -1
+    return j
+
+
+def _find_word(s: str, start: int, word: str, ignore_case: bool = False) -> int:
+    """start 之后第一个完整出现的 word 的下标，没有则 -1。"""
+    hay = s.upper() if ignore_case else s
+    i = max(start, 0)
+    while True:
+        i = hay.find(word, i)
+        if i < 0:
+            return -1
+        if _word_at(s, i, word, ignore_case) >= 0:
+            return i
+        i += 1
+
+
+def _read_table(s: str, i: int) -> int:
+    i = _skip_sql_space(s, i)
+    n = len(s)
+    if i >= n:
+        return -1
+    c = s[i]
+    closer = {chr(96): chr(96), '"': '"', "[": "]"}.get(c)
+    if closer:
+        j = s.find(closer, i + 1)
+        if j < 0 or j == i + 1 or "\n" in s[i + 1 : j]:
+            return -1
+        return j + 1
+    if not (c.isascii() and (c.isalpha() or c == "_")):
+        return -1
+    j = i
+    while j < n and (s[j] in _SQL_WORD_CHARS or s[j] == "."):
+        j += 1
+    return j
+
+
+def _at_statement_end(s: str, i: int) -> bool:
+    while i < len(s) and s[i] in " \t\u3000":
+        i += 1
+    return i >= len(s) or s[i] == "\n" or s[i] in _SENTENCE_END
+
+
+def _occupies_line(s: str, start: int, end: int) -> bool:
+    a = s.rfind("\n", 0, start) + 1
+    b = s.find("\n", end)
+    b = len(s) if b < 0 else b
+    before = s[a:start].strip(_SQL_SPACE)
+    after = s[end:b].strip(_SQL_SPACE).rstrip(";；")
+    return before == "" and after == ""
+
+
+def _semicolon_on_line(s: str, i: int) -> bool:
+    nl = s.find("\n", i)
+    seg = s[i:] if nl < 0 else s[i:nl]
+    return ";" in seg
+
+
+def _scan_select(s: str) -> bool:
+    n = len(s)
+    pos = 0
+    while True:
+        k = _find_word(s, pos, "SELECT", True)
+        if k < 0:
+            return False
+        pos = k + 6
+        kw = s[k : k + 6]
+        j = _skip_sql_space(s, k + 6)
+        if j == k + 6 and not (j < n and s[j] == "*"):
+            continue
+        d = _word_at(s, j, "DISTINCT", True)
+        if d >= 0 and d < n and (s[d] in _SQL_SPACE or s.startswith(("/*", "--"), d)):
+            j = _skip_sql_space(s, d)
+        col_start = j
+        f = _find_word(s, col_start, "FROM", True)
+        if f < 0:
+            continue
+        from_kw = s[f : f + 4]
+        cols = s[col_start:f]
+        if not cols.strip(_SQL_SPACE) and not cols.replace("/*", "").replace("*/", "").replace("--", "").strip(_SQL_SPACE):
+            continue
+        if f > 0 and s[f - 1] not in _SQL_SPACE and not s[max(0, f - 2) : f].endswith(("*/", "*")):
+            # FROM 前面要么是空白/注释，要么紧跟 *（SELECT*FROM）
+            continue
+        t = _read_table(s, f + 4)
+        if t < 0:
+            continue
+        if kw == "SELECT" and from_kw == "FROM":
+            return True
+        if kw == "select" and from_kw == "from":
+            if _semicolon_on_line(s, t):
+                return True
+            continue
+        stripped = cols.strip(_SQL_SPACE)
+        single_ident = bool(stripped) and " " not in stripped and all(
+            ch in _SQL_WORD_CHARS or ch == "." for ch in stripped
+        )
+        if any(ch in stripped for ch in "*(,)=") or single_ident:
+            return True
+
+
+def _scan_delete(s: str, in_fence: bool) -> bool:
+    pos = 0
+    while True:
+        k = _find_word(s, pos, "DELETE", True)
+        if k < 0:
+            return False
+        pos = k + 6
+        j = _skip_sql_space(s, k + 6)
+        if j == k + 6:
+            continue
+        f = _word_at(s, j, "FROM", True)
+        if f < 0 or f >= len(s) or not (s[f] in _SQL_SPACE or s.startswith(("/*", "--"), f)):
+            continue
+        t = _read_table(s, f)
+        if t < 0:
+            continue
+        kw_upper = s[k : k + 6] == "DELETE" and s[j : j + 4] == "FROM"
+        if not kw_upper and not _semicolon_on_line(s, t):
+            continue
+        if in_fence or _occupies_line(s, k, t) or _at_statement_end(s, t):
+            return True
+        m = _skip_sql_space(s, t)
+        for clause in _DELETE_CLAUSES:
+            e = _word_at(s, m, clause, True)
+            if e >= 0 and (not kw_upper or s[m:e] == clause):
+                return True
+
+
+def _has_sql_statement(text: str, in_fence: bool = False) -> bool:
     return bool(
-        _SQL_STATEMENT_UPPER.search(text)
-        or _SQL_SELECT_UPPER.search(text)
-        or _SQL_STATEMENT_ANYCASE.search(text)
+        _scan_select(text)
+        or _scan_delete(text, in_fence)
+        or _SQL_OTHER_UPPER.search(text)
+        or _SQL_OTHER_ANYCASE.search(text)
     )
+
 
 _SHELL_COMMAND = re.compile(
     r"^[ \t]*(?:\$[ \t]*)?(?:sudo|rm|chmod|curl|wget)\b",
@@ -186,7 +353,7 @@ def _fence_language(info: str) -> str:
     return re.sub(r"[^a-z0-9+#-]", "", token)
 
 
-def _code_signals(text: str) -> int:
+def _code_signals(text: str, in_fence: bool = False) -> int:
     """Score only syntax, not an English sentence that happens to start with a keyword."""
     score = 0
     if re.search(r"(?m)^[ \t]*(?:def|fn)\s+\w+\s*\(", text):
@@ -209,7 +376,7 @@ def _code_signals(text: str) -> int:
         score += 1
     if re.search(r"(?m)^(?:    |\t)\S", text) and re.search(r"(?m)^[ \t]*(?:def|class|if|for|while|function)\b", text):
         score += 1
-    if _has_sql_statement(text):
+    if _has_sql_statement(text, in_fence):
         score += 2
     if re.search(r"(?m)^[ \t]*\$\s+\S", text) or re.search(r"(?m)^#!", text):
         score += 2
@@ -230,7 +397,7 @@ def _code_signals(text: str) -> int:
 def _fence_is_code(info: str, body: str) -> bool:
     if _fence_language(info) in _CODE_FENCE_LANGS:
         return True
-    return _code_signals(body) >= 2
+    return _code_signals(body, in_fence=True) >= 2
 
 
 def looks_like_code(reply: str) -> bool:
