@@ -49,7 +49,7 @@ flowchart LR
 | CORS | 只允许 `https://xiaomeng0831.github.io` |
 | 模型 | `Qwen/Qwen3-8B`，可用环境变量 `SILICONFLOW_MODEL` 覆盖 |
 | 上游地址 | `https://api.siliconflow.cn/v1`，可用 `SILICONFLOW_API_BASE` 覆盖 |
-| 上游超时 | 连接最多 5 秒、读取最多 25 秒，相加 30 秒，必须小于浏览器等待。输出上限 1200 token，避免长名单被截断 |
+| 上游超时 | 连接最多 5 秒、读取最多 25 秒，相加 30 秒。浏览器等待 35 秒，大于这 30 秒。输出上限 1200 token |
 | 监听 | `127.0.0.1:8765`，启动命令必须带 `--no-proxy-headers`。uvicorn 0.32 默认会改写转发头，只是不写 `--proxy-headers` 关不掉。见「访客 IP」 |
 
 ### 访客 IP
@@ -69,6 +69,8 @@ uvicorn 0.32 起默认打开代理头，`forwarded_allow_ips` 默认是 `127.0.0
 成功的响应不带限额头。限流和全站上限才返回 429。
 
 当前没有登录或 Turnstile。如果以后滥用继续增加，可以再在 Caddy 或应用前加 Turnstile；那不是现在这条链路的一部分。
+
+回答不使用流式输出，成功时仍是一整段 `{"reply":"..."}`。浏览器等待 35 秒，比上游的 30 秒多 5 秒，避免二十多秒的长回答被页面判成超时。锂电柜名单、空闲排序和楼宇距离由页面里的本地事实引擎计算，不在服务端再排一张事实表。收藏只在本机 `localStorage`（键名 `jindianyun:favorites`），没有个人账户。
 
 密钥默认从服务用户家目录的 `~/.sf_key` 读取。要换路径，设置环境变量 `SILICONFLOW_KEY_FILE`（在 systemd 单元里加 `Environment=` 即可）。文件内容是一行密钥，权限 `600`，属主是运行服务的用户。
 

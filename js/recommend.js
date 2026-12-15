@@ -218,6 +218,8 @@ export function parseStationHash(rawHash) {
 }
 
 const DEFAULT_TYPE_TEXT = { bike: '电动自行车', car: '电动汽车' };
+/** 严格模式下，只有像在问空位/站点/全校概况的问题才回落到全校概况。 */
+const OVERVIEW_INTENT = /空|闲|满|忙|排队|哪些站|哪里|哪儿|推荐|概况|总览|全校|多少|插口|站点|充电|桩/;
 
 /**
  * 本地实时事实问答纯函数引擎：
@@ -231,8 +233,12 @@ export function answerChatLocally(
   summarizeFn,
   detailReader,
   typeText = DEFAULT_TYPE_TEXT,
+  options = {},
 ) {
   const q = String(rawQuestion || '').trim();
+  // strict：只回答能识别出的充电/地图类问题，其余返回 null，交回调用方显示原本的错误或远端回复。
+  const strict = Boolean(options && options.strict);
+  if (strict && !q) return null;
   const ov = computeCampusOverview(stations, summarizeFn, detailReader);
 
   // 1. 地图用法与帮助类问题
@@ -321,6 +327,7 @@ export function answerChatLocally(
   }
 
   // 5. 默认 / 哪些站点比较空 / 全校概况
+  if (strict && !OVERVIEW_INTENT.test(q)) return null;
   const topIdleLines = ov.topIdle.map((it, idx) => (
     `${idx + 1}. **${it.station.name}**（${typeText[it.station.type] || '充电站'}）：空闲 **${it.idle}/${it.total}** 口`
   ));

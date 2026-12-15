@@ -131,7 +131,7 @@ async function boot() {
   try {
     mountChatWidget(document.getElementById('chat-widget'), {
       getContext: buildChatContext,
-      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT),
+      localReply: (q) => answerChatLocally(q, state.stations, state.buildings, summarizeStation, readDetail, TYPE_TEXT, { strict: true }),
     });
   } catch (error) {
     console.error('[津电云] 助手初始化失败', error);
@@ -836,6 +836,10 @@ function updateFilterScrollHint() {
 }
 
 function openResults(query) {
+  const chatPanel = document.getElementById('chat-panel');
+  if (chatPanel && !chatPanel.hidden) {
+    window.dispatchEvent(new CustomEvent('jdy-chat-toggle', { detail: { open: false } }));
+  }
   state.query = query;
   state.activeIndex = 0;
   renderResults(query);
@@ -1042,6 +1046,10 @@ function closeResults() {
   state.searchInput?.removeAttribute('aria-activedescendant');
   state.activeIndex = -1;
 }
+
+window.addEventListener('jdy-chat-toggle', (event) => {
+  if (event.detail?.open) closeResults();
+});
 
 function positionResults() {
   const resultsEl = state.resultsEl;
