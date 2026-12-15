@@ -152,3 +152,26 @@ def test_complete_sql_statements_outside_fences_are_blocked(app_module, chat_cli
     assert app_module.looks_like_code(reply), reply
     client = chat_client(reply)
     assert ask(client).json()["reply"] == app_module.OFF_TOPIC_REPLY
+
+
+FENCE = chr(96) * 3
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "SELECT COUNT(*) FROM stations",
+        "SELECT COUNT(*) FROM stations;",
+        "SELECT COUNT(*) FROM stations WHERE idle > 0",
+        FENCE + "\nSELECT COUNT(*) FROM stations WHERE idle > 0\n" + FENCE,
+        FENCE + "\nSELECT COUNT(*) FROM stations;\n" + FENCE,
+        "SELECT s.name, MAX(x) FROM s",
+        "DELETE FROM stations",
+        "select * from stations;",
+    ],
+)
+def test_select_expressions_and_bare_delete_are_blocked(app_module, chat_client, reply):
+    """终审复审（2026-12-15）指出的漏拦：任意列表达式的大写 SELECT、没有 WHERE 和分号的 DELETE FROM。"""
+    assert app_module.looks_like_code(reply), reply
+    client = chat_client(reply)
+    assert ask(client).json()["reply"] == app_module.OFF_TOPIC_REPLY

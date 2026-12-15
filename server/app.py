@@ -139,22 +139,34 @@ _CODE_FENCE_LANGS = frozenset({
 # 关键词全大写时按语句结构判断；小写或混写时还要以分号结尾，才当成 SQL。
 _SQL_STATEMENT_SHAPES = (
     r"\bSELECT\s+(?:DISTINCT\s+)?(?:\*|[A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)\s+FROM\s+[A-Za-z_][\w.]*",
+    r"\bselect\s+(?:distinct\s+)?[^;\n]{1,200}?\s+from\s+[A-Za-z_][\w.]*",
     r"\bINSERT\s+INTO\s+[A-Za-z_][\w.]*\s*(?:\([^)\n]*\)\s*)?(?:VALUES|SELECT)\b",
     r"\bUPDATE\s+[A-Za-z_][\w.]*\s+SET\s+[A-Za-z_][\w.]*\s*=",
-    r"\bDELETE\s+FROM\s+[A-Za-z_][\w.]*(?:\s+WHERE\b|\s*;)",
+    r"\bDELETE\s+FROM\s+[A-Za-z_][\w.]*",
     r"\b(?:CREATE|DROP)\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|SCHEMA|VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|USER)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?[A-Za-z_][\w.]*",
     r"\bALTER\s+(?:TABLE|DATABASE|SCHEMA|VIEW|USER)\s+[A-Za-z_][\w.]*",
     r"\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z_][\w.]*",
 )
-_SQL_STATEMENT_UPPER = re.compile("|".join(_SQL_STATEMENT_SHAPES))
+# 全大写关键词按语句结构判断。全小写的形状（select … from）只在关键词确实是小写时匹配，
+# 用来补上「select * from stations;」这类以分号结尾的小写语句；大写 SELECT 另有任意列表达式规则。
+_SQL_STATEMENT_UPPER = re.compile("|".join(p for p in _SQL_STATEMENT_SHAPES if not p.startswith(r"\bselect")))
+
+
+_SQL_ANYCASE_SHAPES = tuple(p for p in _SQL_STATEMENT_SHAPES if not p.startswith(r"\bSELECT"))
 _SQL_STATEMENT_ANYCASE = re.compile(
-    "(?:" + "|".join(_SQL_STATEMENT_SHAPES) + r")[^;\n]*;",
+    "(?:" + "|".join(_SQL_ANYCASE_SHAPES) + r")[^;\n]*;",
     re.IGNORECASE,
 )
+# 全大写 SELECT：列可以是任意表达式（COUNT(*)、s.name, MAX(x) 等）。
+_SQL_SELECT_UPPER = re.compile(r"\bSELECT\s+(?:DISTINCT\s+)?[^;\n]{1,200}?\s+FROM\s+[A-Za-z_][\w.]*")
 
 
 def _has_sql_statement(text: str) -> bool:
-    return bool(_SQL_STATEMENT_UPPER.search(text) or _SQL_STATEMENT_ANYCASE.search(text))
+    return bool(
+        _SQL_STATEMENT_UPPER.search(text)
+        or _SQL_SELECT_UPPER.search(text)
+        or _SQL_STATEMENT_ANYCASE.search(text)
+    )
 
 _SHELL_COMMAND = re.compile(
     r"^[ \t]*(?:\$[ \t]*)?(?:sudo|rm|chmod|curl|wget)\b",

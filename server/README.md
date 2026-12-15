@@ -44,7 +44,7 @@ flowchart LR
 | 浏览器提交 | 最近 12 轮对话（一轮是一条用户消息加一条助手消息，最多 24 条），另加一段站点摘要 |
 | 转给模型 | 服务端只把请求里的最后 12 条消息发给模型。浏览器最多会提交 24 条（12 轮） |
 | 字数 | 上述 12 条正文合计不超过 4000 字；单条最长 2000 字；可选 `context` 最长 2000 字 |
-| 范围 | 系统提示要求只回答北洋园校区充电桩地图和津电云用法。无语言标签或 `text` 围栏里的中文名单可以保留。带 `sql` / `bash` / `sh` / `python` / `js` / `html` 等语言标签的围栏整段拒绝。正文或无标签围栏里的完整 SQL 语句（如 `SELECT 列 FROM 表`、`INSERT INTO 表 … VALUES`、`UPDATE 表 SET 列 =`、`DELETE FROM 表 WHERE`、`CREATE/DROP TABLE 表`、`ALTER TABLE 表`；关键词小写时须以分号结尾才算），还有单独一行的 `rm` / `chmod` / `sudo` / `curl` / `wget`，同样换成中文拒绝。正常回答里单独出现的 update、create、delete 等英文单词不拦 |
+| 范围 | 系统提示要求只回答北洋园校区充电桩地图和津电云用法。无语言标签或 `text` 围栏里的中文名单可以保留。带 `sql` / `bash` / `sh` / `python` / `js` / `html` 等语言标签的围栏整段拒绝。正文或无标签围栏里的完整 SQL 语句（如 `SELECT 列表达式 FROM 表`（大写 SELECT 的列可以是 `COUNT(*)` 等任意表达式）、`INSERT INTO 表 … VALUES`、`UPDATE 表 SET 列 =`、`DELETE FROM 表`（后面不要求有 WHERE 或分号）、`CREATE/DROP TABLE 表`、`ALTER TABLE 表`；关键词小写时须以分号结尾才算），还有单独一行的 `rm` / `chmod` / `sudo` / `curl` / `wget`，同样换成中文拒绝。正常回答里单独出现的 update、create、delete 等英文单词不拦 |
 | 提示词 | 回复若复述系统提示里的原句，服务端整段换成一句拒绝，不把原文返回 |
 | CORS | 只允许 `https://xiaomeng0831.github.io` |
 | 模型 | `Qwen/Qwen3-8B`，可用环境变量 `SILICONFLOW_MODEL` 覆盖 |
