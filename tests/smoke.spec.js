@@ -35,6 +35,22 @@ test('底图失败不阻断站点搜索', async ({ page }) => {
   await expect(page.locator('#panel-title')).toHaveText('格园1斋');
 });
 
+test('搜索楼宇显示导引线时不抛 roundRect 未定义错误', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveClass(/app-ready/, { timeout: 15_000 });
+  await page.locator('#search-input').fill('郑东图书馆');
+  const building = page.locator('.search-item-building').filter({ hasText: '郑东图书馆' }).first();
+  await expect(building).toBeVisible();
+  await building.click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(400);
+  expect(errors.filter((e) => /roundRect/.test(e))).toEqual([]);
+});
+
 test('站点数据失败时错误点名 stations.json', async ({ page }) => {
   await page.route('**/data/stations.json', (route) => route.abort());
   await page.goto('/');
