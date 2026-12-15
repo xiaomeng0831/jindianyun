@@ -4734,16 +4734,9 @@ function mountChatWidget(root, options = {}) {
     const lastQuestion = transcript.length ? transcript[transcript.length - 1].content : '';
 
     try {
-      let reply = await postChat(transcript, context, controller.signal);
+      // 服务端正常返回时原样显示，不拿本地数据替换：本地代答只在连不上服务时启用（见 catch），且必须标明来源。
+      const reply = await postChat(transcript, context, controller.signal);
       if (gen !== generation) return;
-      if (localReply && /没有提供充电站的实时状态信息|无法判断哪些站点/.test(reply)) {
-        try {
-          const local = localReply(lastQuestion, transcript);
-          if (typeof local === 'string' && local.trim()) reply = local.trim();
-        } catch (localErr) {
-          console.error('[津电云] 本地问答回退失败', localErr);
-        }
-      }
       messages.push({ role: 'assistant', content: reply });
       persist();
       setStatus(reply);
@@ -6307,8 +6300,10 @@ function renderOverviewModal() {
   const totalIdlePct = ov.totalSockets > 0 ? Math.round((ov.totalIdle / ov.totalSockets) * 100) : 0;
   const bikeIdlePct = ov.bike.sockets > 0 ? Math.round((ov.bike.idle / ov.bike.sockets) * 100) : 0;
   const carIdlePct = ov.car.sockets > 0 ? Math.round((ov.car.idle / ov.car.sockets) * 100) : 0;
-  const cabTotal = ov.cabinets.totalSlots || 48;
-  const cabAvailPct = cabTotal > 0 ? Math.round((ov.cabinets.availableSlots / cabTotal) * 100) : 0;
+  // 没有换电仓实时数据时不编造总仓数，直接写「待接入」。
+  const cabTotal = Number(ov.cabinets.totalSlots) || 0;
+  const cabKnown = cabTotal > 0;
+  const cabAvailPct = cabKnown ? Math.round((ov.cabinets.availableSlots / cabTotal) * 100) : 0;
 
   body.innerHTML = `
     <div class="overview-kpis">
@@ -6334,8 +6329,8 @@ function renderOverviewModal() {
         </div>
       </div>
       <div class="overview-kpi">
-        <div class="overview-kpi-val">${ov.cabinets.availableSlots} <small style="font-size:0.8rem;font-weight:500;color:var(--text-3)">/ ${cabTotal}</small></div>
-        <div class="overview-kpi-label">锂电柜可用电池（${ov.cabinets.totalGroups} 组换电柜 · ${cabAvailPct}% 可换）</div>
+        <div class="overview-kpi-val">${cabKnown ? `${ov.cabinets.availableSlots} <small style="font-size:0.8rem;font-weight:500;color:var(--text-3)">/ ${cabTotal}</small>` : '—'}</div>
+        <div class="overview-kpi-label">${cabKnown ? `锂电柜可用电池（${ov.cabinets.totalGroups} 组换电柜 · ${cabAvailPct}% 可换）` : `锂电柜（${ov.cabinets.totalGroups} 组换电柜 · 换电仓实时状态待接入）`}</div>
         <div class="overview-kpi-bar" role="progressbar" aria-label="锂电柜可用电池占比" aria-valuenow="${cabAvailPct}" aria-valuemin="0" aria-valuemax="100">
           <span class="overview-kpi-fill is-cabinet" style="width:${cabAvailPct}%"></span>
         </div>

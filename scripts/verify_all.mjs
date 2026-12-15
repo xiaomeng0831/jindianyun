@@ -368,6 +368,7 @@ testSection('6. 智能寻桩推荐与全校概览聚合 (js/recommend.js) 校验
   const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
   assert(appSrc.includes('role="progressbar"') && appSrc.includes('overview-kpi-bar'), '全校总览 KPI 卡片应包含无障碍进度条');
   assert(!appSrc.includes('createFallbackAdapter'), 'app.js 不应再保留冗余的 createFallbackAdapter');
+  assert(!/totalSlots\s*\|\|\s*\d+/.test(appSrc), '全校总览的锂电柜总仓数不得回落到编造的固定值（如 48）');
 });
 
 console.log('='.repeat(60));

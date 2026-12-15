@@ -168,16 +168,9 @@ export function mountChatWidget(root, options = {}) {
     const lastQuestion = transcript.length ? transcript[transcript.length - 1].content : '';
 
     try {
-      let reply = await postChat(transcript, context, controller.signal);
+      // 服务端正常返回时原样显示，不拿本地数据替换：本地代答只在连不上服务时启用（见 catch），且必须标明来源。
+      const reply = await postChat(transcript, context, controller.signal);
       if (gen !== generation) return;
-      if (localReply && /没有提供充电站的实时状态信息|无法判断哪些站点/.test(reply)) {
-        try {
-          const local = localReply(lastQuestion, transcript);
-          if (typeof local === 'string' && local.trim()) reply = local.trim();
-        } catch (localErr) {
-          console.error('[津电云] 本地问答回退失败', localErr);
-        }
-      }
       messages.push({ role: 'assistant', content: reply });
       persist();
       setStatus(reply);
